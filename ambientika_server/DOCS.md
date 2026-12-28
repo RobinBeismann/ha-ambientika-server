@@ -43,15 +43,15 @@ Die erste zutreffende Zeile gilt:
 | Ein Raum ist zu feucht | Er bläst dauerhaft ab, die anderen ziehen frische Luft an |
 | Alle Räume sind zu feucht | Der trockenste zieht Luft an, die anderen blasen ab |
 | CO₂ über der Grenze | Pendeln mit einer Stufe mehr |
-| Raum mindestens 24 °C und draußen 2 °C kühler | Kühle Luft strömt in den wärmsten Raum |
+| Raum mindestens 24 °C, draußen 2 °C kühler, aber mindestens 12 °C | Kühle Luft strömt in den wärmsten Raum |
 | Raum unter 35 % Feuchte | Pendeln mit niedriger Stufe |
 | Sonst | Gegenläufiges Pendeln, Wechsel im eingestellten Pendelintervall |
 
-Entfeuchtet wird nur, wenn die Außenluft weniger Wasser enthält als die Raumluft (absolute Feuchte). Dafür braucht die App Außentemperatur und Außenfeuchte (siehe unten); ohne sie entfallen auch Sommerbetrieb und Kühlen. Eine Richtung bleibt mindestens 10 Minuten. Nach zwei Stunden Entfeuchten folgen 30 Minuten Pendeln. In Räume unter 16 °C strömt keine direkte Außenluft.
+Entfeuchtet wird nur, wenn die Außenluft mindestens 0,8 g/m³ weniger Wasser enthält als die Raumluft, und so lange, bis der Unterschied unter 0,2 g/m³ sinkt. Dafür braucht die App Außentemperatur und Außenfeuchte (siehe unten); ohne sie entfallen auch Sommerbetrieb und Kühlen. Eine Richtung bleibt mindestens 10 Minuten. Nach zwei Stunden Entfeuchten folgen 30 Minuten Pendeln. In Räume unter 16 °C strömt keine direkte Außenluft.
 
 ### Sensoren
 
-Je Lüfter lassen sich mehrere Feuchtesensoren (der höchste Wert zählt), ein Temperatur- und ein CO₂-Sensor aus Home Assistant wählen. Fehlt ein Sensor oder ist er nicht verfügbar, gilt der des Lüfters. Dieser misst aber den Luftstrom und sagt bei Zuluft nichts über den Raum. Die App wertet ihn deshalb nur bei Abluft aus. Während ein Raum länger Zuluft bekommt, bemerkt nur ein Sensor aus Home Assistant, dass er feucht wird.
+Je Lüfter lassen sich mehrere Feuchtesensoren (der höchste Wert zählt), ein Temperatur- und ein CO₂-Sensor aus Home Assistant wählen. Fehlt ein Sensor, ist er nicht verfügbar oder misst er etwas anderes (Prozent statt Grad), gilt der des Lüfters. Dieser misst aber den Luftstrom und sagt bei Zuluft nichts über den Raum. Die App wertet ihn deshalb nur bei Abluft aus. Während ein Raum länger Zuluft bekommt, bemerkt nur ein Sensor aus Home Assistant, dass er feucht wird.
 
 **Außentemperatur und Außenfeuchte** sucht die App getrennt in dieser Reihenfolge und nimmt die erste Quelle, die einen Wert liefert:
 

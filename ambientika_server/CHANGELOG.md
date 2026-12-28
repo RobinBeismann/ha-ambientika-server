@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.1
+
+- A humidity sensor in the field for the temperature is no longer used; the web page offers only matching sensors.
+- Cooling only starts from 12 °C outside, so a warm room is not cooled down in winter.
+- Drying no longer switches on and off when the outdoor air is nearly as humid as the room.
+
 ## 0.7.0
 
 - The reversing interval can be set for every zone; the general interval now goes up to 600 s and is easier to find.

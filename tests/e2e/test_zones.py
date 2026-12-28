@@ -127,6 +127,13 @@ def test_outdoor_sources(zone_app, pair, ha):
         wait_for(lambda r=read, v=value, s=source: (o := r())["temperature"] == v and o["temperature_source"] == s and o["humidity"] == 90, 25, source)
 
 
+def test_humidity_sensor_is_no_temperature(zone_app, pair, ha):
+    sensor(ha, "sensor.mixed_up", 49, unit_of_measurement="%")
+    zone_app.zones({"name": "A", "units": [{"serial": BATH, "temperature_entity": "sensor.mixed_up", "humidity_entities": "sensor.mixed_up"}]})
+    room = lambda: zone_app.state()["control"]["zones"][0]["rooms"][0]
+    wait_for(lambda: room()["humidity"] == 49 and room()["temperature"] == 22, 25, "temperature of the unit")
+
+
 def test_wrong_zone_is_explained(zone_app):
     answer = requests.post(f"{zone_app.url}/api/zones", json={"zones": [{"name": ""}]}, timeout=5)
     assert answer.status_code == 400 and "name" in answer.json()["error"]

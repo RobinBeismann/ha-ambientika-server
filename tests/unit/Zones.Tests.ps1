@@ -134,6 +134,16 @@ Describe 'Decision' {
         $d.extract | Should -Be $bath
         (Decide @((Room $bath 50 24), (Room $office 50 27)) (Outside 17 60) -Zone @{ cooling = $false }).pattern | Should -Be 'pendulum'
     }
+    It 'never cools in winter, even in a heated room' { (Decide @((Room $bath 50 25), (Room $office 50 27)) (Outside 9 80)).reason | Should -Be 'pendulum' }
+    It 'does not flutter when the outdoor air is nearly as humid' {
+        $m = @{}
+        $absolute = (Room $bath 70 20).absolute
+        $reasons = foreach ($gain in 0.6, 0.9, 0.5, 0.1, 0.5) {
+            $o = @{ temperature = 15; humidity = 80; absolute = $absolute - $gain }
+            (Decide @((Room $bath 70 20), (Room $office 50 20)) $o -Memory $m).reason
+        }
+        $reasons | Should -Be 'humid_outside', 'humidity', 'humidity', 'humid_outside', 'humid_outside'
+    }
     It 'raises the speed for bad air' {
         $d = Decide @((Room $bath), (Room $office 50 21 1300))
         $d.pattern, $d.reason, $d.speed | Should -Be 'pendulum', 'air_quality', 'boost'
@@ -183,6 +193,12 @@ Describe 'Values of a room' {
         Status $s $bath -Humidity 72 -Response ([ZoneResponse]::new())
         $r = Get-AmbRoom $s $s.ZoneConfig.zones[0].units[0]
         $r.humidity, $r.source | Should -Be 72, 'unit'
+    }
+    It 'ignores a humidity sensor in the field for the temperature' {
+        $s = NewState @{} @{ 'sensor.office_t' = '49'; 'sensor.office' = '49'; units = @{ 'sensor.office_t' = '%'; 'sensor.office' = '%' } }
+        Status $s $office -Response ([ZoneResponse]::new())
+        $r = Get-AmbRoom $s $s.ZoneConfig.zones[0].units[1]
+        $r.temperature, $r.humidity | Should -Be 21, 49
     }
     It 'uses the unit when Home Assistant has been silent for a while' {
         $s = NewState @{} @{ 'sensor.bath' = '50' }

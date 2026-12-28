@@ -216,6 +216,9 @@ function Update-AmbValue {
         $entity, $attribute = $name -split '#'
         if ($attribute) { "'$name': state_attr('$entity', '$attribute')" } else { "'$name': states('$entity')" }
     }
+    # Units of measurement, to notice a humidity sensor in the field for the temperature.
+    $units = foreach ($name in $names) { if ($name -notmatch '#') { "'$name': state_attr('$name', 'unit_of_measurement')" } }
+    $parts = @($parts) + "'units': {$($units -join ', ')}"
     # The first weather service of Home Assistant, for everybody who has not chosen an outdoor sensor.
     $parts = @($parts) + @(foreach ($name in 'temperature', 'humidity') { "'weather#$name': states.weather | map(attribute='attributes.$name') | select('number') | first | default(none)" })
     try {
@@ -241,8 +244,14 @@ function Get-AmbValue {
 }
 
 function Get-AmbNumber {
-    param([Parameter(Mandatory)][hashtable]$State, [AllowNull()][AllowEmptyString()][string]$Entity)
+    param([Parameter(Mandatory)][hashtable]$State, [AllowNull()][AllowEmptyString()][string]$Entity, [ValidateSet('temperature', 'humidity')][string]$Kind)
     $value = Get-AmbValue $State $Entity
+    $units = if ($null -ne $value -and $Kind) { $State.Values.Data['units'] } else { $null }
+    $unit = if ($units) { [string]$units[$Entity] } else { '' }
+    if (($Kind -eq 'temperature' -and $unit -eq '%') -or ($Kind -eq 'humidity' -and $unit -match '^°')) {
+        if ($State.Warned.TryAdd("$Entity/$Kind", $true)) { Write-AmbLog $State "$Entity measures $unit and is not used as $Kind" warning }
+        return
+    }
     $number = 0.0
     if ($null -ne $value -and [double]::TryParse([string]::Format([cultureinfo]::InvariantCulture, '{0}', $value), 'Float', [cultureinfo]::InvariantCulture, [ref]$number)) { return $number }
 }
@@ -301,7 +310,7 @@ function Get-AmbOutdoor {
         $key = "outdoor_${name}_entity"
         $sources = @(if ($Unit) { @{ Name = 'own'; Entity = $Unit[$key] } }; @{ Name = 'general'; Entity = $State.ZoneConfig.settings[$key] }; @{ Name = 'weather'; Entity = "weather#$name" })
         foreach ($source in $sources) {
-            $value = Get-AmbNumber $State $source.Entity
+            $value = Get-AmbNumber $State $source.Entity -Kind $name
             if ($null -eq $value -or ($name -eq 'humidity' -and ($value -le 0 -or $value -gt 100))) { continue }
             $result[$name] = $value
             $result["${name}_source"] = $source.Name
@@ -318,8 +327,8 @@ function Get-AmbRoom {
     $device = $null
     $null = $State.Devices.TryGetValue($Unit.serial, [ref]$device)
     $own = if ($device -and $device.Room -and ([DateTime]::UtcNow - $device.LastSeen).TotalMinutes -lt 10) { $device.Room } else { $null }
-    $humidity = @(foreach ($entity in $Unit.humidity_entities) { Get-AmbNumber $State $entity }) | Where-Object { $_ -gt 0 -and $_ -le 100 } | Measure-Object -Maximum
-    $temperature = Get-AmbNumber $State $Unit.temperature_entity
+    $humidity = @(foreach ($entity in $Unit.humidity_entities) { Get-AmbNumber $State $entity -Kind humidity }) | Where-Object { $_ -gt 0 -and $_ -le 100 } | Measure-Object -Maximum
+    $temperature = Get-AmbNumber $State $Unit.temperature_entity -Kind temperature
     $room = @{
         serial = $Unit.serial; humidity_on = $Unit.humidity_on; humidity_off = $Unit.humidity_off
         humidity = $null; temperature = $null; absolute = $null; air = $null; source = 'none'
@@ -349,7 +358,7 @@ function Get-AmbZoneDecision {
         [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Rooms,
         [Parameter(Mandatory)][hashtable]$Memory, [Parameter(Mandatory)][DateTime]$Now
     )
-    foreach ($key in 'humid', 'air', 'flags') { if (-not $Memory.ContainsKey($key)) { $Memory[$key] = @{} } }
+    foreach ($key in 'humid', 'air', 'flags', 'useful') { if (-not $Memory.ContainsKey($key)) { $Memory[$key] = @{} } }
     foreach ($key in 'extract', 'since', 'humid_since', 'pause_until') { if (-not $Memory.ContainsKey($key)) { $Memory[$key] = $null } }
     $flags = $Memory.flags
     $answer = { param($pattern, $reason, $speed = 'wish') $Memory.extract = $null; @{ pattern = $pattern; reason = $reason; extract = @(); speed = $speed } }
@@ -366,7 +375,8 @@ function Get-AmbZoneDecision {
     # Fresh air comes in through the other rooms; a unit alone reverses and takes in its own.
     $humid = @(foreach ($room in $wet) {
             $incoming = @($Rooms | Where-Object { ($Rooms.Count -eq 1 -or $_.serial -ne $room.serial) -and $null -ne $_.outdoor.absolute } | ForEach-Object { $_.outdoor.absolute } | Measure-Object -Average)
-            if ($null -eq $room.absolute -or -not $incoming.Count -or $incoming[0].Average -le $room.absolute - 0.5) { $room }
+            $gain = if ($null -eq $room.absolute -or -not $incoming.Count -or $null -eq $incoming[0].Average -or -not $incoming[0].Count) { 99 } else { $room.absolute - $incoming[0].Average }
+            if (& $toggle $Memory.useful $room.serial ($gain -ge 0.8) ($gain -lt 0.2)) { $room }
         })
     $stale = @(foreach ($room in $Rooms) {
             if (& $toggle $Memory.air $room.serial ($null -ne $room.air -and $room.air -ge $Zone.air_limit) ($null -eq $room.air -or $room.air -lt $Zone.air_limit * 0.8)) { $room }
@@ -378,8 +388,8 @@ function Get-AmbZoneDecision {
     $known = $null -ne $inside -and $null -ne $outside
     $summer = $Settings.summer_temperature
     $hot = & $toggle $flags hot ($known -and $inside -ge $summer -and $outside -ge $inside + 1) (-not $known -or $inside -lt $summer - 1 -or $outside -lt $inside)
-    $cooling = & $toggle $flags cooling ($Zone.cooling -and $known -and $inside -ge $summer + 1 -and $outside -le $inside - 2) `
-        (-not $Zone.cooling -or -not $known -or $inside -lt $summer -or $outside -gt $inside - 1)
+    $cooling = & $toggle $flags cooling ($Zone.cooling -and $known -and $inside -ge $summer + 1 -and $outside -le $inside - 2 -and $outside -ge 12) `
+        (-not $Zone.cooling -or -not $known -or $inside -lt $summer -or $outside -gt $inside - 1 -or $outside -lt 10)
 
     # Warm air from outside only when a room really needs it, and then through the heat exchanger.
     if ($hot) {
