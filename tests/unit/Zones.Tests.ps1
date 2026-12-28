@@ -404,3 +404,68 @@ Describe 'Leaving native zones' {
         $r.Sent[-1] | Should -Be '0200aa0000000001000203f8810000'
     }
 }
+
+Describe 'Units that do not come back' {
+    BeforeEach {
+        $s = NewState; $s.Config.supervisor_token = 't'; $s.Config.dns_enabled = $false
+        $s.Started = [DateTime]::UtcNow.AddMinutes(-10)
+        Status $s $bath -Response ([ZoneResponse]::new())
+        $calls = [System.Collections.Generic.List[string]]::new()
+        $global:reconnectCalls = $calls
+        Mock Invoke-RestMethod { $global:reconnectCalls.Add("$Uri $Body"); if ($Uri -like '*/template') { [pscustomobject]@{ id = 'dev1' } } } -ModuleName AmbientikaZones
+    }
+    It 'throws out only the missing unit, by its own MAC' {
+        Update-AmbLostUnit $s
+        $calls.Count | Should -Be 2
+        $calls[0] | Should -Match 'aa:00:00:00:00:02'
+        $calls[1] | Should -Match '(?s)services/unifi/reconnect_client .*dev1'
+    }
+    It 'waits after a start and after the last sign of a unit' {
+        $s.Started = [DateTime]::UtcNow.AddMinutes(-4)
+        Update-AmbLostUnit $s
+        $calls.Count | Should -Be 0
+    }
+    It 'waits longer after every attempt and forgets it when the unit is back' {
+        $now = [DateTime]::UtcNow
+        $tries = foreach ($minute in 0, 4, 6, 15, 17, 30, 37) { Update-AmbLostUnit $s -Now $now.AddMinutes($minute); $s.Lost[$office].Tries }
+        $tries | Should -Be 1, 1, 2, 2, 3, 3, 4
+        Status $s $office -Response ([ZoneResponse]::new())
+        @(Get-AmbLostUnit $s).Count | Should -Be 0
+        $s.Lost.ContainsKey($office) | Should -BeFalse
+    }
+    It 'takes one unit at a time' {
+        $s.Devices[$bath].Online = $false; $s.Devices[$bath].LastSeen = [DateTime]::UtcNow.AddMinutes(-8)
+        Update-AmbLostUnit $s
+        ($s.Lost.Values | Measure-Object -Property { $_.Tries } -Sum).Sum | Should -Be 1
+        Update-AmbLostUnit $s
+        $s.Lost[$bath].Tries, $s.Lost[$office].Tries | Should -Be 1, 1
+    }
+    It 'does nothing while the own DNS server is down or when it is switched off' {
+        $s.Config.dns_enabled = $true; $s.DnsStatus = 'not running, see log'
+        Update-AmbLostUnit $s
+        $s.Config.dns_enabled = $false; $s.ZoneConfig.settings.reconnect_action = 'off'
+        Update-AmbLostUnit $s
+        $calls.Count | Should -Be 0
+    }
+    It 'uses Omada when there is no UniFi' {
+        Mock Invoke-RestMethod { $global:reconnectCalls.Add("$Uri $Body"); if ($Uri -like '*/template') { [pscustomobject]@{ id = '' } } elseif ($Uri -like '*/services') { @([pscustomobject]@{ domain = 'light' }, [pscustomobject]@{ domain = 'tplink_omada' }) } } -ModuleName AmbientikaZones
+        Update-AmbLostUnit $s
+        $calls[-1] | Should -Match '(?s)tplink_omada/reconnect_client .*AA-00-00-00-00-02'
+    }
+    It 'explains when nothing can disconnect the unit' {
+        Mock Invoke-RestMethod { if ($Uri -like '*/template') { [pscustomobject]@{ id = '' } } } -ModuleName AmbientikaZones
+        { Update-AmbLostUnit $s } | Should -Not -Throw
+        $s.Lost[$office].Result | Should -Match 'no UniFi'
+        { Update-AmbLostUnit $s -Serial $office } | Should -Throw '*no UniFi*'
+    }
+    It 'tells a unit with Wi-Fi from a dead one' {
+        Set-AmbUnitSetting $s $office @{ air_zone = 14 }
+        @(Get-AmbLostUnit $s)[0].alive | Should -BeFalse
+        $s.Air[14] = @{ zone = 14; direction = 'intake'; since = [DateTime]::UtcNow; time = [DateTime]::UtcNow; house_id = 1 }
+        @(Get-AmbLostUnit $s)[0].alive | Should -BeTrue
+    }
+    It 'accepts only auto, off and scripts' {
+        { ConvertTo-AmbZoneConfig @{ settings = @{ reconnect_action = 'homeassistant.restart' } } } | Should -Throw
+        (ConvertTo-AmbZoneConfig @{ settings = @{ reconnect_action = 'script.kick' } }).settings.reconnect_action | Should -Be 'script.kick'
+    }
+}

@@ -75,6 +75,16 @@ Pro Lüfter gibt es je eine Stufe (oder Aus) für Tag, Dämmerung, Nacht und Ruh
 - **Ruhe:** Gilt, solange einer der gewählten Sensoren an ist, z. B. die Bettbelegung, und geht jeder Tageszeit vor.
 - Stärker als gewünscht laufen die Lüfter nur am Tag, bei Feuchte oder schlechter Luft; das lässt sich abschalten.
 
+### Lüfter kommen nach einem Ausfall nicht zurück
+
+Die Lüfter verbinden sich immer selbst mit dem Server; die App kann sie nicht anrufen. Nach einem Ausfall von Netz oder Home Assistant bleiben manche an einer toten Verbindung oder an der Cloud des Herstellers hängen. Fehlt ein Lüfter länger als 5 Minuten (einstellbar), lässt die App ihn deshalb vom WLAN-Controller trennen. Danach meldet er sich neu an. Klappt es nicht, wiederholt sie das mit wachsenden Pausen bis zu einer Stunde.
+
+- **auto:** nutzt die Integration **UniFi Network** oder **TP-Link Omada** in Home Assistant. Bei UniFi muss der Lüfter dort als Gerät bekannt sein, und das Konto braucht Schreibrechte.
+- **script.name:** eigenes Skript für andere Controller. Es bekommt `mac`, `serial` und `name`.
+- **off:** abgeschaltet.
+
+Das ersetzt nicht die Sperre des Internetzugangs: Solange die Lüfter einen zweiten DNS-Server erreichen, können sie bei jedem Neustart zur Cloud wechseln.
+
 ### Gut zu wissen
 
 - Beim Pendeln sendet die App bei jedem Wechsel, ab Werk alle 70 Sekunden, einen leisen Befehl, also rund 1200 am Tag und Lüfter. Ob die Geräte dabei jedes Mal etwas dauerhaft speichern, ist nicht bekannt. Ein längerer Wechsel verringert die Zahl, aber auch die Wärmerückgewinnung.

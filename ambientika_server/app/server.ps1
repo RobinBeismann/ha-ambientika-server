@@ -75,6 +75,12 @@ Start-PodeServer -Threads 4 -RootPath $PSScriptRoot -DisableTermination -Disable
     # Sensors from Home Assistant, also separate from the worker. (A timer named "values" would hide all others in Pode.)
     Add-PodeTimer -Name 'sensors' -Interval 10 -OnStart -ScriptBlock { Update-AmbValue (Get-PodeState -Name 'amb') }
 
+    # Units that did not come back after an outage.
+    Add-PodeTimer -Name 'lost' -Interval 15 -ScriptBlock {
+        $state = Get-PodeState -Name 'amb'
+        try { Update-AmbLostUnit $state } catch { Write-AmbLog $state "Search for missing units: $($_.Exception.Message)" warning }
+    }
+
     # Names and zones from the cloud, separate from the worker so that a slow answer delays no command.
     Add-PodeTimer -Name 'cloud' -Interval 60 -OnStart -ScriptBlock { Update-AmbCloud (Get-PodeState -Name 'amb') }
 
@@ -103,6 +109,17 @@ Start-PodeServer -Threads 4 -RootPath $PSScriptRoot -DisableTermination -Disable
             Write-PodeJsonResponse -Value @{ ok = $true }
         }
         catch { Write-PodeJsonResponse -Value @{ error = $_.Exception.Message } -StatusCode 400 }
+    }
+    Add-PodeRoute -Method Post -Path '/api/reconnect/:serial' -EndpointName 'web' -ScriptBlock {
+        if ([string]$WebEvent.Request.ContentType -notlike 'application/json*') {
+            Write-PodeJsonResponse -Value @{ error = 'JSON expected' } -StatusCode 415
+            return
+        }
+        try {
+            Update-AmbLostUnit (Get-PodeState -Name 'amb') -Serial ([string]$WebEvent.Parameters['serial']).ToUpperInvariant()
+            Write-PodeJsonResponse -Value @{ ok = $true }
+        }
+        catch { Write-PodeJsonResponse -Value @{ error = $_.Exception.GetBaseException().Message } -StatusCode 400 }
     }
     # Actions: command, test, settings, filter-reset, native, raw. JSON only, so that no foreign web page can submit a form here.
     Add-PodeRoute -Method Post -Path '/api/devices/:serial/:action' -EndpointName 'web' -ScriptBlock {

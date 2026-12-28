@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.0
+
+- Units that do not come back after an outage are disconnected from the Wi-Fi by the controller (UniFi or Omada in Home Assistant, or an own script), so that they connect again. This can be switched off.
+- The web page shows missing units, whether they still have Wi-Fi, and a button to reconnect them.
+
 ## 0.7.2
 
 - Units that do not come back after a restart of the app are shown as not connected.

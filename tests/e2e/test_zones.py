@@ -18,10 +18,15 @@ def supervisor(ha):
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
+            self.forward("POST", self.rfile.read(int(self.headers["Content-Length"])))
+
+        def do_GET(self):
+            self.forward("GET", None)
+
+        def forward(self, method, body):
             assert self.path.startswith("/core/api/"), self.path
-            body = self.rfile.read(int(self.headers["Content-Length"]))
             headers = ha.headers | {"Content-Type": "application/json"}
-            answer = requests.post(ha.url + self.path.removeprefix("/core"), data=body, headers=headers, timeout=10)
+            answer = requests.request(method, ha.url + self.path.removeprefix("/core"), data=body, headers=headers, timeout=10)
             self.send_response(answer.status_code)
             self.send_header("Content-Type", answer.headers["Content-Type"])
             self.send_header("Content-Length", str(len(answer.content)))
@@ -132,6 +137,23 @@ def test_humidity_sensor_is_no_temperature(zone_app, pair, ha):
     zone_app.zones({"name": "A", "units": [{"serial": BATH, "temperature_entity": "sensor.mixed_up", "humidity_entities": "sensor.mixed_up"}]})
     room = lambda: zone_app.state()["control"]["zones"][0]["rooms"][0]
     wait_for(lambda: room()["humidity"] == 49 and room()["temperature"] == 22, 25, "temperature of the unit")
+
+
+def test_missing_unit_is_thrown_out_of_the_wifi(zone_app, pair, ha):
+    """A real script in a real Home Assistant gets the MAC of the unit; the template for UniFi is valid there."""
+    bath, office = pair
+    zone = {"name": "A", "units": [{"serial": BATH}, {"serial": OFFICE}]}
+    kick = lambda: requests.post(f"{zone_app.url}/api/reconnect/{OFFICE}", json={}, timeout=30)
+    zone_app.zones(zone, reconnect_action="auto")
+    office.disconnect()
+    wait_for(lambda: [x["serial"] for x in zone_app.state()["control"]["lost"]] == [OFFICE], 130, "missing unit")
+    answer = kick()
+    assert answer.status_code == 400 and "UniFi" in answer.json()["error"]
+    zone_app.zones(zone, reconnect_action="script.kick_unit")
+    assert kick().ok
+    wait_for(lambda: ha.states()["input_text.kicked"]["state"] == "aa:00:00:00:00:02", 10, "script called")
+    office.connect()
+    wait_for(lambda: zone_app.state()["control"]["lost"] == [], 15, "back again")
 
 
 def test_wrong_zone_is_explained(zone_app):

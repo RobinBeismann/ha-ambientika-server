@@ -14,6 +14,7 @@ $script:SettingDefaults = [ordered]@{
     light_entity = 'sun.sun'; twilight_below = 0; dark_below = -6
     outdoor_temperature_entity = ''; outdoor_humidity_entity = ''
     half_cycle = 70; summer_temperature = 23; min_temperature = 16; house_id = 0
+    reconnect_action = 'auto'; reconnect_after = 5
 }
 $script:ZoneDefaults = [ordered]@{
     id = ''; name = ''; program = 'auto'; quiet_entities = @(); light_entity = ''; twilight_below = 0; dark_below = -6; boost = $true; cooling = $true; air_limit = 1000; half_cycle = 0
@@ -65,6 +66,9 @@ function ConvertTo-AmbZoneConfig {
     $settings.half_cycle = ConvertTo-AmbNumber $settings.half_cycle 50 600 'half_cycle'
     $settings.summer_temperature = ConvertTo-AmbNumber $settings.summer_temperature 15 35 'summer_temperature'
     $settings.min_temperature = ConvertTo-AmbNumber $settings.min_temperature 0 25 'min_temperature'
+    $settings.reconnect_after = ConvertTo-AmbNumber $settings.reconnect_after 2 60 'reconnect_after'
+    $settings.reconnect_action = ([string]$settings.reconnect_action).Trim().ToLowerInvariant()
+    if ($settings.reconnect_action -notmatch '^(|off|auto|script\.[a-z0-9_]+)$') { throw 'The way to reconnect is auto, off or a script like script.reconnect_unit' }
     $settings.house_id = [long](ConvertTo-AmbNumber $settings.house_id 0 4294967295 'house_id')
 
     $serials = [System.Collections.Generic.HashSet[string]]::new()
@@ -598,6 +602,97 @@ function Stop-AmbZone {
 }
 
 #endregion
+#region lost units
+
+function Get-AmbLostUnit {
+    <#
+        Units that should be here but are not, with the time since when. After an outage they
+        can stay with a dead connection or with the cloud of the manufacturer. The app cannot
+        reach them, because units only ever connect by themselves.
+    #>
+    param([Parameter(Mandatory)][hashtable]$State)
+    $serials = @($State.ZoneConfig.zones | ForEach-Object { $_.units } | ForEach-Object { $_.serial }) + @($State.Devices.Keys) | Select-Object -Unique
+    foreach ($serial in $serials) {
+        $device = $null
+        $null = $State.Devices.TryGetValue($serial, [ref]$device)
+        if ($device -and $device.Online) { $State.Lost.Remove($serial); continue }
+        if (-not $State.Lost.ContainsKey($serial)) { $State.Lost[$serial] = @{ Tries = 0; Next = $null; Last = $null; Result = '' } }
+        $since = if ($device -and $device.LastSeen -gt $State.Started) { $device.LastSeen } else { $State.Started }
+        # Still sending broadcasts means: it has power and Wi-Fi, but talks to somebody else.
+        @{ serial = $serial; since = $since; alive = $null -ne (Get-AmbAir $State $serial); entry = $State.Lost[$serial] }
+    }
+}
+
+function Invoke-AmbHomeAssistant {
+    param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][string]$Path, [AllowNull()][hashtable]$Body)
+    $c = $State.Config
+    if (-not $c.supervisor_token) { throw 'Home Assistant is not available' }
+    $call = @{ Uri = "$($c.supervisor_url)/core/api/$Path"; Headers = @{ Authorization = "Bearer $($c.supervisor_token)" }; TimeoutSec = 20 }
+    if ($null -ne $Body) { $call.Method = 'Post'; $call.ContentType = 'application/json'; $call.Body = $Body | ConvertTo-Json -Depth 5 }
+    return Invoke-RestMethod @call
+}
+
+function Invoke-AmbReconnect {
+    <# Let the Wi-Fi controller throw out one unit, so that it asks for the address of the server again. #>
+    param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][ValidatePattern('^[0-9A-F]{12}$')][string]$Serial)
+    $action = $State.ZoneConfig.settings.reconnect_action
+    $mac = ($Serial -split '(..)' -ne '') -join ':'
+    if ($action -like 'script.*') {
+        $null = Invoke-AmbHomeAssistant $State "services/script/$($action.Substring(7))" @{ mac = $mac.ToLowerInvariant(); serial = $Serial; name = [string](Get-AmbUnitName $State $Serial) }
+        return $action
+    }
+    if ($action -ne 'auto') { throw 'reconnecting is switched off' }
+    $template = "{% set ns = namespace(id='') %}{% for e in integration_entities('unifi') %}{% set d = device_id(e) %}{% for c in (device_attr(d, 'connections') or []) if d %}" +
+    "{% if c[1] | lower == '$($mac.ToLowerInvariant())' %}{% set ns.id = d %}{% endif %}{% endfor %}{% endfor %}{{ {'id': ns.id} | to_json }}"
+    $found = Invoke-AmbHomeAssistant $State 'template' @{ template = $template }
+    if ($found -is [string]) { $found = $found | ConvertFrom-Json }
+    if ($found.id) {
+        $null = Invoke-AmbHomeAssistant $State 'services/unifi/reconnect_client' @{ device_id = $found.id }
+        return 'UniFi'
+    }
+    $omada = @((Invoke-AmbHomeAssistant $State 'services') | Where-Object { $_.domain -eq 'tplink_omada' })
+    if ($omada.Count) {
+        $null = Invoke-AmbHomeAssistant $State 'services/tplink_omada/reconnect_client' @{ mac = $mac -replace ':', '-' }
+        return 'Omada'
+    }
+    throw 'no UniFi client with this MAC and no Omada controller found in Home Assistant'
+}
+
+function Update-AmbLostUnit {
+    <# One attempt per call, so that not all units leave the Wi-Fi at once. Pauses grow up to an hour. #>
+    param([Parameter(Mandatory)][hashtable]$State, [DateTime]$Now = [DateTime]::UtcNow, [string]$Serial)
+    $settings = $State.ZoneConfig.settings
+    $lost = @(Get-AmbLostUnit $State)
+    if ($Serial) { $lost = @($lost | Where-Object { $_.serial -eq $Serial }) }
+    else {
+        if ($settings.reconnect_action -in '', 'off' -or -not $State.Config.supervisor_token) { return }
+        # Without the own DNS server a unit would only find the cloud again.
+        if ($State.Config.dns_enabled -and $State.DnsStatus -notlike '*->*') { return }
+        $lost = @($lost | Where-Object {
+                ($Now - $_.since).TotalMinutes -ge $settings.reconnect_after -and ($null -eq $_.entry.Next -or $Now -ge $_.entry.Next)
+            } | Sort-Object { $_.entry.Tries } | Select-Object -First 1)
+    }
+    if (-not $lost.Count) { return }
+    $unit = $lost[0]
+    $entry = $unit.entry
+    $entry.Tries++
+    $entry.Last = $Now
+    $entry.Next = $Now.AddMinutes([Math]::Min(60, $settings.reconnect_after * [Math]::Pow(2, $entry.Tries - 1)))
+    $name = Get-AmbUnitName $State $unit.serial
+    $level = if ($entry.Tries -le 3 -or $Serial) { 'info' } else { 'debug' }
+    try {
+        $way = Invoke-AmbReconnect $State $unit.serial
+        $entry.Result = 'ok'
+        Write-AmbLog $State "$name is missing$(if ($unit.alive) { ' (it has Wi-Fi, but is not connected here)' }): disconnected from the Wi-Fi by $way, attempt $($entry.Tries)" $level
+    }
+    catch {
+        $entry.Result = $_.Exception.GetBaseException().Message
+        Write-AmbLog $State "$name is missing and could not be reconnected: $($entry.Result)" $(if ($entry.Tries -le 3) { 'warning' } else { 'debug' })
+        if ($Serial) { throw }
+    }
+}
+
+#endregion
 #region Home Assistant
 
 function Get-AmbZonePayload {
@@ -668,6 +763,10 @@ function Get-AmbZoneOverview {
         settings = $State.ZoneConfig.settings
         outdoor  = $State.Outdoor
         error    = $State.ValuesError
+        lost     = [object[]]@(Get-AmbLostUnit $State | ForEach-Object {
+                @{ serial = $_.serial; name = [string](Get-AmbUnitName $State $_.serial); since = $_.since.ToString('o'); alive = $_.alive; tries = $_.entry.Tries
+                    last = $(if ($_.entry.Last) { $_.entry.Last.ToString('o') } else { $null }); result = $_.entry.Result }
+            })
         zones    = @(foreach ($zone in $State.ZoneConfig.zones) {
                 $run = $State.ZoneRun[$zone.id]
                 $zone + @{ state = Get-AmbZonePayload $State $zone; period = $(if ($run) { $run.Period } else { 'day' }); rooms = [object[]]@(if ($run) { $run.Rooms }) }

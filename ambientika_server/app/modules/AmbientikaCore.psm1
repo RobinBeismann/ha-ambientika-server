@@ -5,7 +5,7 @@
 #>
 Set-StrictMode -Version 3.0
 
-$script:Version = '0.7.2'
+$script:Version = '0.8.0'
 # Settings that the official app offers in each mode; all other modes take none.
 $script:ModeSettings = @{
     smart             = @('light_sensor_level')
@@ -54,6 +54,7 @@ function New-AmbState {
             Values      = $null
             ValuesNext  = [DateTime]::MinValue
             ValuesError = ''
+            Lost        = [hashtable]::Synchronized(@{})
             Warned      = [System.Collections.Concurrent.ConcurrentDictionary[string, bool]]::new()
             Outdoor     = @{ temperature = $null; humidity = $null; absolute = $null }
             MqttStatus  = 'not connected'

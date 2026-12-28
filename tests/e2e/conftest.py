@@ -124,7 +124,10 @@ class HomeAssistant:
         (self.path / "configuration.yaml").write_text(
             f"http:\n  server_host: 127.0.0.1\n  server_port: {self.port}\n"
             "homeassistant:\n  time_zone: Europe/Berlin\n  unit_system: metric\n"
-            "api:\nconfig:\nonboarding:\nlogger:\n  default: warning\n"
+            "api:\nconfig:\ninput_text:\n  kicked:\n"
+            "script:\n  kick_unit:\n    sequence:\n      - action: input_text.set_value\n"
+            "        target: {entity_id: input_text.kicked}\n        data: {value: '{{ mac }}'}\n"
+            "onboarding:\nlogger:\n  default: warning\n"
         )
         self.log = path / "ha.log"
         self.headers = {}
