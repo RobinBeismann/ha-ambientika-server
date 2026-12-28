@@ -244,4 +244,34 @@ function New-AmbWeather {
     return , (New-AmbFrame -Serial $Serial -Header $Header -Payload $payload)
 }
 
+function New-AmbSetup {
+    <#
+        Role, zone and house of a unit. A master without slaves works on its own, so
+        role master with an otherwise unused zone takes a unit out of its native zone.
+        This overwrites the values that the app of the manufacturer has stored in the unit.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$Serial,
+        [Parameter(Mandatory)][ValidateRange(0, 15)][int]$Zone,
+        [Parameter(Mandatory)][ValidateRange(0, 4294967295)][long]$HouseId,
+        [ValidateSet('master', 'slave_equal_master', 'slave_opposite_master')][string]$Role = 'master',
+        [int]$Header = 0
+    )
+    $payload = @(0x00, (ConvertTo-AmbCode device_role $Role), $Zone) + (0..3 | ForEach-Object { ($HouseId -shr (8 * $_)) -band 0xFF })
+    return , (New-AmbFrame -Serial $Serial -Header $Header -Payload $payload)
+}
+
+function ConvertFrom-AmbBroadcast {
+    <# UDP broadcast of a master: what its fan is really doing. Returns nothing for foreign data. #>
+    param([Parameter(Mandatory)][AllowEmptyCollection()][byte[]]$Data)
+    if ($Data.Length -ne 7 -or $Data[0] -ne 0x65 -or ($Data[1] -shr 4) -ne 3) { return }
+    return @{
+        zone      = $Data[1] -band 0x0F
+        coupling  = $Data[2] -shr 4
+        direction = @('stopped', 'extraction', 'intake', 'unknown')[($Data[2] -shr 2) -band 3]
+        stage     = @('night', 'low', 'medium', 'high')[$Data[2] -band 3]
+        house_id  = [long](([long]$Data[3] -shl 24) + ([long]$Data[4] -shl 16) + ([long]$Data[5] -shl 8) + $Data[6])
+    }
+}
+
 Export-ModuleMember -Function *-Amb*

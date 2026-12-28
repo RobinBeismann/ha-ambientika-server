@@ -2,12 +2,14 @@
     Ambientika Server: control server for Ambientika Smart units, based on Pode.
       TCP 11000  units (they believe that this is app.ambientika.eu)
       UDP/TCP 53 optional dnsmasq that redirects the units (option dns_enabled)
+      UDP 45000-45015 airflow broadcasts of the units, one port per zone
       HTTP 8099  web page and API (Home Assistant ingress)
 #>
 param(
     [int]$DevicePort = $(if ($env:DEVICE_PORT) { $env:DEVICE_PORT } else { 11000 }),
     [int]$WebPort = $(if ($env:WEB_PORT) { $env:WEB_PORT } else { 8099 }),
     [int]$DnsPort = $(if ($env:DNS_PORT) { $env:DNS_PORT } else { 53 }),
+    [int]$AirPort = $(if ($env:AIR_PORT) { $env:AIR_PORT } else { 45000 }),
     [string]$OptionsPath = '/data/options.json'
 )
 $ErrorActionPreference = 'Stop'
@@ -16,6 +18,7 @@ foreach ($name in 'Protocol', 'Mqtt', 'Core') { Import-Module "$PSScriptRoot/mod
 
 $config = Import-AmbConfig -Path $OptionsPath
 $config.dns_port = $DnsPort
+$config.air_port = $AirPort
 $options = @{ DevicePort = $DevicePort; WebPort = $WebPort; Config = $config; Root = $PSScriptRoot }
 
 Start-PodeServer -Threads 4 -RootPath $PSScriptRoot -DisableTermination -DisableConsoleInput -Quiet {

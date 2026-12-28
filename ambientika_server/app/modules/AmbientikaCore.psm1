@@ -5,7 +5,7 @@
 #>
 Set-StrictMode -Version 3.0
 
-$script:Version = '0.5.0'
+$script:Version = '0.5.1'
 # Settings that the official app offers in each mode; all other modes take none.
 $script:ModeSettings = @{
     smart             = @('light_sensor_level')
@@ -32,6 +32,7 @@ function New-AmbState {
         weather_temperature_entity = ''; weather_humidity_entity = ''
         enable_raw_commands = $false; log_level = 'info'
         dns_enabled = $false; dns_redirect_ip = ''; dns_upstream = ''; dns_name = 'app.ambientika.eu'; dns_port = 53
+        air_port = 45000
         cloud_username = ''; cloud_password = ''; cloud_url = 'https://app.ambientika.eu:4521'
         data_path = '/data'; supervisor_token = ''; supervisor_url = 'http://supervisor'
     }
@@ -46,6 +47,8 @@ function New-AmbState {
             Cloud       = @{}
             CloudNext   = [DateTime]::MinValue
             Weather     = $null
+            Air         = [hashtable]::Synchronized(@{})
+            AirStatus   = 'off'
             MqttStatus  = 'not connected'
             MqttOnline  = $false
             DnsStatus   = 'off'
@@ -79,7 +82,7 @@ function Import-AmbConfig {
         $value = [string]$Environment[$name]
         $config[$key] = switch -Regex ($key) {
             '^(silent_commands|enable_raw_commands|dns_enabled)$' { $value -in 'true', '1', 'yes' }
-            '^(mqtt_port|stale_timeout|command_delay_ms|dns_port)$' { [int]$value }
+            '^(mqtt_port|stale_timeout|command_delay_ms|dns_port|air_port)$' { [int]$value }
             '^devices$' { , @($value | ConvertFrom-Json -AsHashtable) }
             default { $value }
         }
@@ -786,12 +789,54 @@ function Update-AmbHealth {
     }
 }
 
+function Open-AmbAir {
+    <# One socket per possible zone for the broadcasts of the masters. #>
+    param([Parameter(Mandatory)][hashtable]$State)
+    $sockets = [System.Collections.Generic.List[System.Net.Sockets.UdpClient]]::new()
+    if (-not $State.Config.air_port) { return , $sockets }
+    try {
+        foreach ($zone in 0..15) {
+            $socket = [System.Net.Sockets.UdpClient]::new([System.Net.Sockets.AddressFamily]::InterNetwork)
+            $sockets.Add($socket)
+            $socket.Client.SetSocketOption('Socket', 'ReuseAddress', $true)
+            $socket.Client.Bind([System.Net.IPEndPoint]::new([System.Net.IPAddress]::Any, $State.Config.air_port + $zone))
+        }
+        $State.AirStatus = 'waiting for the first broadcast'
+    }
+    catch {
+        $State.AirStatus = "not available: $($_.Exception.GetBaseException().Message)"
+        Write-AmbLog $State "Broadcasts of the units: $($State.AirStatus)" warning
+    }
+    return , $sockets
+}
+
+function Receive-AmbAir {
+    <# Read all waiting broadcasts. A master repeats its own every 27 s and sends every change at once. #>
+    param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][AllowEmptyCollection()][object]$Sockets)
+    foreach ($socket in $Sockets) {
+        while ($socket.Client.IsBound -and $socket.Available) {
+            $from = [System.Net.IPEndPoint]::new([System.Net.IPAddress]::Any, 0)
+            $data = $socket.Receive([ref]$from)
+            $air = ConvertFrom-AmbBroadcast $data
+            Write-AmbLog $State "<~ $from $(ConvertTo-AmbHex $data)$(if ($air) { " zone $($air.zone) $($air.direction) $($air.stage)" })" debug
+            if (-not $air) { continue }
+            $air.address = [string]$from.Address
+            $air.time = [DateTime]::UtcNow
+            $old = $State.Air[$air.zone]
+            $air.since = if ($old -and $old.direction -eq $air.direction) { $old.since } else { $air.time }
+            $State.Air[$air.zone] = $air
+            $State.AirStatus = 'receiving'
+        }
+    }
+}
+
 function Invoke-AmbWorker {
     <# Endless loop: MQTT in and out, collected commands, housekeeping. #>
     param([Parameter(Mandatory)][hashtable]$State, [scriptblock]$StopWhen = { $false })
     $client = $null
     $nextConnect = $nextHealth = $nextWeather = [DateTime]::MinValue
     $lastError = ''
+    $sockets = Open-AmbAir $State
     try {
         while (-not (& $StopWhen)) {
             $now = [DateTime]::UtcNow
@@ -830,6 +875,7 @@ function Invoke-AmbWorker {
                 if ($text -ne $lastError) { Write-AmbLog $State "MQTT: $text" warning; $lastError = $text }
             }
             try {
+                Receive-AmbAir $State $sockets
                 Invoke-AmbPending $State
                 if ($now -ge $nextHealth) { $nextHealth = $now.AddSeconds(5); Update-AmbHealth $State }
                 if ($now -ge $nextWeather) { $nextWeather = $now.AddMinutes(10); Update-AmbWeather $State }
@@ -840,6 +886,7 @@ function Invoke-AmbWorker {
     }
     finally {
         $State.MqttOnline = $false
+        foreach ($socket in $sockets) { $socket.Dispose() }
         if ($client) {
             try { Send-Mqtt $client (New-MqttPublish -Topic "$($State.Config.base_topic)/bridge/status" -Payload 'offline' -Retain $true) } catch { $null = $_ }
             Disconnect-Mqtt $client
@@ -900,6 +947,7 @@ function Get-AmbOverview {
         language     = $State.Config.language
         mqtt         = $State.MqttStatus
         dns          = $State.DnsStatus
+        air          = @{ status = $State.AirStatus; zones = @($State.Air.Values) }
         raw_commands = [bool]$State.Config.enable_raw_commands
         flags        = @(Get-AmbCommandFlag)
         modes        = @(Get-AmbOption operating_mode)

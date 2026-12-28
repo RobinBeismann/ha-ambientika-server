@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1
+
+- Preparation for own zones: receives the airflow broadcasts of the units (UDP 45000 to 45015) and shows them in `/api/state`.
+
 ## 0.5.0
 
 - With the login of the manufacturer's app, the names and zones of all units are loaded from the cloud. Units are then grouped automatically.

@@ -145,3 +145,20 @@ Describe 'Commands' {
     }
     It 'refuses broken hex text' { { ConvertFrom-AmbHex 'abc' } | Should -Throw; { ConvertFrom-AmbHex 'zz' } | Should -Throw }
 }
+
+Describe 'Setup and broadcasts' {
+    It 'builds the setup frame of the cloud' {
+        ConvertTo-AmbHex (New-AmbSetup -Serial 8813BF1650E0 -Zone 0 -HouseId 12048) | Should -Be '02008813bf1650e0000000102f0000'
+    }
+    It 'keeps role, zone and header' {
+        ConvertTo-AmbHex (New-AmbSetup -Serial 8813BF1650E0 -Zone 3 -HouseId 4294967295 -Role slave_opposite_master -Header 0x20) | Should -Be '02208813bf1650e0000203ffffffff'
+    }
+    It 'reads a broadcast' {
+        $air = ConvertFrom-AmbBroadcast (ConvertFrom-AmbHex '653328000012ab')
+        $air.zone, $air.coupling, $air.direction, $air.stage, $air.house_id | Should -Be 3, 2, 'intake', 'night', 4779
+    }
+    It 'ignores foreign data' {
+        ConvertFrom-AmbBroadcast ([byte[]](1, 2, 3)) | Should -BeNullOrEmpty
+        ConvertFrom-AmbBroadcast (ConvertFrom-AmbHex '664328000012ab') | Should -BeNullOrEmpty
+    }
+}

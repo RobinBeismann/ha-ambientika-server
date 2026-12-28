@@ -1,5 +1,5 @@
 name: Ambientika Server
-version: "0.5.0"
+version: "0.5.1"
 slug: ambientika_server
 description: Local control server for Südwind Ambientika Smart ventilation units
 url: https://github.com/RobinBeismann/ha-ambientika-server
@@ -18,10 +18,42 @@ ports:
   11000/tcp: 11000
   53/udp: 53
   53/tcp: 53
+  45000/udp: 45000
+  45001/udp: 45001
+  45002/udp: 45002
+  45003/udp: 45003
+  45004/udp: 45004
+  45005/udp: 45005
+  45006/udp: 45006
+  45007/udp: 45007
+  45008/udp: 45008
+  45009/udp: 45009
+  45010/udp: 45010
+  45011/udp: 45011
+  45012/udp: 45012
+  45013/udp: 45013
+  45014/udp: 45014
+  45015/udp: 45015
 ports_description:
   11000/tcp: Connections of the ventilation units (do not change)
   53/udp: DNS server, clear if another app needs port 53
   53/tcp: DNS server, clear if another app needs port 53
+  45000/udp: Airflow broadcasts of zone 0
+  45001/udp: Airflow broadcasts of zone 1
+  45002/udp: Airflow broadcasts of zone 2
+  45003/udp: Airflow broadcasts of zone 3
+  45004/udp: Airflow broadcasts of zone 4
+  45005/udp: Airflow broadcasts of zone 5
+  45006/udp: Airflow broadcasts of zone 6
+  45007/udp: Airflow broadcasts of zone 7
+  45008/udp: Airflow broadcasts of zone 8
+  45009/udp: Airflow broadcasts of zone 9
+  45010/udp: Airflow broadcasts of zone 10
+  45011/udp: Airflow broadcasts of zone 11
+  45012/udp: Airflow broadcasts of zone 12
+  45013/udp: Airflow broadcasts of zone 13
+  45014/udp: Airflow broadcasts of zone 14
+  45015/udp: Airflow broadcasts of zone 15
 watchdog: http://[HOST]:[PORT:8099]/health
 options:
   language: de
