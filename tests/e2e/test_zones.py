@@ -114,6 +114,19 @@ def test_whole_zone(zone_app, pair, ha):
     wait_for(lambda: (office.values[9], office.zone, office.house) == (2, 3, 33272))
 
 
+def test_outdoor_sources(zone_app, pair, ha):
+    def outdoor(own="", general=""):
+        zone_app.zones({"name": "A", "units": [{"serial": BATH, "outdoor_temperature_entity": own}]}, outdoor_temperature_entity=general)
+        return lambda: zone_app.state()["control"]["zones"][0]["rooms"][0]["outdoor"]
+
+    sensor(ha, "weather.test", "rainy", temperature=9.5, humidity=90)
+    sensor(ha, "sensor.north", 7)
+    sensor(ha, "sensor.garden", 8)
+    for own, general, value, source in (("sensor.north", "sensor.garden", 7, "own"), ("", "sensor.garden", 8, "general"), ("", "", 9.5, "weather")):
+        read = outdoor(own, general)
+        wait_for(lambda r=read, v=value, s=source: (o := r())["temperature"] == v and o["temperature_source"] == s and o["humidity"] == 90, 25, source)
+
+
 def test_wrong_zone_is_explained(zone_app):
     answer = requests.post(f"{zone_app.url}/api/zones", json={"zones": [{"name": ""}]}, timeout=5)
     assert answer.status_code == 400 and "name" in answer.json()["error"]

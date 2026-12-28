@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.0
+
+- The reversing interval can be set for every zone; the general interval now goes up to 600 s and is easier to find.
+- Outdoor temperature and humidity can be set for every unit. Without own and general sensors, the weather service of Home Assistant is used.
+
 ## 0.6.0
 
 - Own zones: the app moves the units itself, only with the modes intake, extraction and off. A humid room blows out while the other rooms of the zone take in fresh air, in every direction.

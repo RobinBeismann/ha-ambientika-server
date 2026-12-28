@@ -45,13 +45,25 @@ Die erste zutreffende Zeile gilt:
 | CO₂ über der Grenze | Pendeln mit einer Stufe mehr |
 | Raum mindestens 24 °C und draußen 2 °C kühler | Kühle Luft strömt in den wärmsten Raum |
 | Raum unter 35 % Feuchte | Pendeln mit niedriger Stufe |
-| Sonst | Gegenläufiges Pendeln, Wechsel alle 70 s |
+| Sonst | Gegenläufiges Pendeln, Wechsel im eingestellten Pendelintervall |
 
-Entfeuchtet wird nur, wenn die Außenluft weniger Wasser enthält als die Raumluft (absolute Feuchte). Dafür braucht die App Außentemperatur und Außenfeuchte; ohne sie entfallen auch Sommerbetrieb und Kühlen. Eine Richtung bleibt mindestens 10 Minuten. Nach zwei Stunden Entfeuchten folgen 30 Minuten Pendeln. In Räume unter 16 °C strömt keine direkte Außenluft.
+Entfeuchtet wird nur, wenn die Außenluft weniger Wasser enthält als die Raumluft (absolute Feuchte). Dafür braucht die App Außentemperatur und Außenfeuchte (siehe unten); ohne sie entfallen auch Sommerbetrieb und Kühlen. Eine Richtung bleibt mindestens 10 Minuten. Nach zwei Stunden Entfeuchten folgen 30 Minuten Pendeln. In Räume unter 16 °C strömt keine direkte Außenluft.
 
 ### Sensoren
 
 Je Lüfter lassen sich mehrere Feuchtesensoren (der höchste Wert zählt), ein Temperatur- und ein CO₂-Sensor aus Home Assistant wählen. Fehlt ein Sensor oder ist er nicht verfügbar, gilt der des Lüfters. Dieser misst aber den Luftstrom und sagt bei Zuluft nichts über den Raum. Die App wertet ihn deshalb nur bei Abluft aus. Während ein Raum länger Zuluft bekommt, bemerkt nur ein Sensor aus Home Assistant, dass er feucht wird.
+
+**Außentemperatur und Außenfeuchte** sucht die App getrennt in dieser Reihenfolge und nimmt die erste Quelle, die einen Wert liefert:
+
+1. Sensor beim Lüfter (**Sensoren und Grenzen**)
+2. Sensor in den **allgemeinen Einstellungen**
+3. erster Wetterdienst (`weather.…`) in Home Assistant
+
+Die Lüfter selbst haben keinen Außensensor. Ihr einziger Sensor zeigt auch nach langer Zuluft eine Mischung mit der Raumluft (gemessen: 13 °C bei 9 °C draußen und 19 °C im Raum) und wird dafür nicht verwendet.
+
+### Pendelintervall
+
+Wie lange die Lüfter in eine Richtung blasen, steht in den **allgemeinen Einstellungen** (50 bis 600 s, Standard 70 s). Eine Zone kann in ihren Einstellungen davon abweichen. Der Richtungswechsel selbst dauert etwa 10 s.
 
 ### Wunschstärke
 
@@ -63,7 +75,7 @@ Pro Lüfter gibt es je eine Stufe (oder Aus) für Tag, Dämmerung, Nacht und Ruh
 
 ### Gut zu wissen
 
-- Beim Pendeln sendet die App alle 70 Sekunden einen leisen Befehl, also rund 1200 am Tag und Lüfter. Ob die Geräte dabei jedes Mal etwas dauerhaft speichern, ist nicht bekannt. Ein längerer Wechsel verringert die Zahl, aber auch die Wärmerückgewinnung.
+- Beim Pendeln sendet die App bei jedem Wechsel, ab Werk alle 70 Sekunden, einen leisen Befehl, also rund 1200 am Tag und Lüfter. Ob die Geräte dabei jedes Mal etwas dauerhaft speichern, ist nicht bekannt. Ein längerer Wechsel verringert die Zahl, aber auch die Wärmerückgewinnung.
 - Wird die App beendet, schaltet sie die Lüfter auf ihre eigene Wärmerückgewinnung. Fällt Home Assistant plötzlich aus, bleiben sie in der letzten Richtung, bis die App wieder läuft.
 - Die tatsächliche Luftrichtung und die Hausnummer liest die App aus den Rundsendungen der Lüfter (UDP 45000 bis 45015). Dafür müssen sie im selben Netz sein wie Home Assistant. Ohne diese Daten lassen sich Lüfter nicht aus Südwind-Zonen lösen.
 - Im Programm **Manuell** sind die Lüfter der Zone wieder einzeln bedienbar.

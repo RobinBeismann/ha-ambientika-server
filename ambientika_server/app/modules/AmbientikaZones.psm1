@@ -16,9 +16,9 @@ $script:SettingDefaults = [ordered]@{
     half_cycle = 70; summer_temperature = 23; min_temperature = 16; house_id = 0
 }
 $script:ZoneDefaults = [ordered]@{
-    id = ''; name = ''; program = 'auto'; quiet_entities = @(); light_entity = ''; twilight_below = 0; dark_below = -6; boost = $true; cooling = $true; air_limit = 1000
+    id = ''; name = ''; program = 'auto'; quiet_entities = @(); light_entity = ''; twilight_below = 0; dark_below = -6; boost = $true; cooling = $true; air_limit = 1000; half_cycle = 0
 }
-$script:UnitDefaults = [ordered]@{ serial = ''; humidity_entities = @(); temperature_entity = ''; air_entity = ''; humidity_on = 65; humidity_off = 58 }
+$script:UnitDefaults = [ordered]@{ serial = ''; humidity_entities = @(); temperature_entity = ''; air_entity = ''; outdoor_temperature_entity = ''; outdoor_humidity_entity = ''; humidity_on = 65; humidity_off = 58 }
 $script:SpeedDefaults = [ordered]@{ day = 'medium'; twilight = 'low'; dark = 'low'; quiet = 'low' }
 
 function Get-AmbZoneOption {
@@ -62,7 +62,7 @@ function ConvertTo-AmbZoneConfig {
     $settings.light_entity = ConvertTo-AmbEntity $settings.light_entity
     $settings.outdoor_temperature_entity = ConvertTo-AmbEntity $settings.outdoor_temperature_entity temperature
     $settings.outdoor_humidity_entity = ConvertTo-AmbEntity $settings.outdoor_humidity_entity humidity
-    $settings.half_cycle = ConvertTo-AmbNumber $settings.half_cycle 50 300 'half_cycle'
+    $settings.half_cycle = ConvertTo-AmbNumber $settings.half_cycle 50 600 'half_cycle'
     $settings.summer_temperature = ConvertTo-AmbNumber $settings.summer_temperature 15 35 'summer_temperature'
     $settings.min_temperature = ConvertTo-AmbNumber $settings.min_temperature 0 25 'min_temperature'
     $settings.house_id = [long](ConvertTo-AmbNumber $settings.house_id 0 4294967295 'house_id')
@@ -82,6 +82,9 @@ function ConvertTo-AmbZoneConfig {
         $zone.light_entity = ConvertTo-AmbEntity $zone.light_entity
         $zone.boost = [bool]$zone.boost
         $zone.cooling = [bool]$zone.cooling
+        # 0: as in the general settings
+        $zone.half_cycle = ConvertTo-AmbNumber $zone.half_cycle 0 600 'half_cycle'
+        if ($zone.half_cycle -and $zone.half_cycle -lt 50) { throw 'half_cycle must be between 50 and 600' }
         $zone.air_limit = ConvertTo-AmbNumber $zone.air_limit 400 5000 'air_limit'
         foreach ($part in $settings, $zone) {
             foreach ($key in 'twilight_below', 'dark_below') { $part[$key] = ConvertTo-AmbNumber $part[$key] -90 200000 $key }
@@ -97,6 +100,8 @@ function ConvertTo-AmbZoneConfig {
                 $unit.humidity_entities = ConvertTo-AmbEntityList $unit.humidity_entities
                 $unit.temperature_entity = ConvertTo-AmbEntity $unit.temperature_entity temperature
                 $unit.air_entity = ConvertTo-AmbEntity $unit.air_entity
+                $unit.outdoor_temperature_entity = ConvertTo-AmbEntity $unit.outdoor_temperature_entity temperature
+                $unit.outdoor_humidity_entity = ConvertTo-AmbEntity $unit.outdoor_humidity_entity humidity
                 foreach ($key in 'humidity_on', 'humidity_off') { $unit[$key] = ConvertTo-AmbNumber $unit[$key] 20 95 $key }
                 if ($unit.humidity_off -ge $unit.humidity_on) { throw 'Drying must end below the humidity at which it starts' }
                 $wanted = if ($entry['speeds']) { $entry['speeds'] } else { @{} }
@@ -202,7 +207,7 @@ function Update-AmbValue {
         $config.settings.light_entity; $config.settings.outdoor_temperature_entity; $config.settings.outdoor_humidity_entity
         foreach ($zone in $config.zones) {
             $zone.light_entity; $zone.quiet_entities
-            foreach ($unit in $zone.units) { $unit.humidity_entities; $unit.temperature_entity; $unit.air_entity }
+            foreach ($unit in $zone.units) { $unit.humidity_entities; $unit.temperature_entity; $unit.air_entity; $unit.outdoor_temperature_entity; $unit.outdoor_humidity_entity }
         }
     ) -ne '' | Select-Object -Unique
     if (-not $names -or -not $config.zones.Count) { return }
@@ -211,6 +216,8 @@ function Update-AmbValue {
         $entity, $attribute = $name -split '#'
         if ($attribute) { "'$name': state_attr('$entity', '$attribute')" } else { "'$name': states('$entity')" }
     }
+    # The first weather service of Home Assistant, for everybody who has not chosen an outdoor sensor.
+    $parts = @($parts) + @(foreach ($name in 'temperature', 'humidity') { "'weather#$name': states.weather | map(attribute='attributes.$name') | select('number') | first | default(none)" })
     try {
         $answer = Invoke-RestMethod "$($c.supervisor_url)/core/api/template" -Method Post -ContentType 'application/json' -TimeoutSec 8 `
             -Headers @{ Authorization = "Bearer $($c.supervisor_token)" } -Body (@{ template = "{{ {$($parts -join ', ')} | to_json }}" } | ConvertTo-Json)
@@ -282,6 +289,29 @@ function Update-AmbOwnValue {
     if ($good) { $Device.Room = @{ humidity = [double]$s.humidity; temperature = [double]$s.temperature; air_quality = $s.air_quality; time = $now } }
 }
 
+function Get-AmbOutdoor {
+    <#
+        Outdoor air for one unit, or without a unit the general one: sensor of the unit entry,
+        then the general sensor, then the weather service of Home Assistant. The units have no
+        outdoor sensor: even after hours of intake their only sensor shows a mix with room air.
+    #>
+    param([Parameter(Mandatory)][hashtable]$State, [AllowNull()][hashtable]$Unit)
+    $result = @{ temperature = $null; humidity = $null; absolute = $null; temperature_source = 'none'; humidity_source = 'none' }
+    foreach ($name in 'temperature', 'humidity') {
+        $key = "outdoor_${name}_entity"
+        $sources = @(if ($Unit) { @{ Name = 'own'; Entity = $Unit[$key] } }; @{ Name = 'general'; Entity = $State.ZoneConfig.settings[$key] }; @{ Name = 'weather'; Entity = "weather#$name" })
+        foreach ($source in $sources) {
+            $value = Get-AmbNumber $State $source.Entity
+            if ($null -eq $value -or ($name -eq 'humidity' -and ($value -le 0 -or $value -gt 100))) { continue }
+            $result[$name] = $value
+            $result["${name}_source"] = $source.Name
+            break
+        }
+    }
+    if ($null -ne $result.temperature -and $null -ne $result.humidity) { $result.absolute = Get-AmbAbsoluteHumidity $result.temperature $result.humidity }
+    return $result
+}
+
 function Get-AmbRoom {
     <# Values of the room of one unit: Home Assistant first, otherwise the sensors of the unit. #>
     param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][hashtable]$Unit)
@@ -293,6 +323,7 @@ function Get-AmbRoom {
     $room = @{
         serial = $Unit.serial; humidity_on = $Unit.humidity_on; humidity_off = $Unit.humidity_off
         humidity = $null; temperature = $null; absolute = $null; air = $null; source = 'none'
+        outdoor = Get-AmbOutdoor $State $Unit
     }
     if ($humidity.Count) { $room.humidity = [double]$humidity.Maximum; $room.source = 'home_assistant' }
     elseif ($own) { $room.humidity = $own.humidity; $room.source = 'unit' }
@@ -315,7 +346,7 @@ function Get-AmbZoneDecision {
     #>
     param(
         [Parameter(Mandatory)][hashtable]$Zone, [Parameter(Mandatory)][hashtable]$Settings,
-        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Rooms, [Parameter(Mandatory)][hashtable]$Outdoor,
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Rooms,
         [Parameter(Mandatory)][hashtable]$Memory, [Parameter(Mandatory)][DateTime]$Now
     )
     foreach ($key in 'humid', 'air', 'flags') { if (-not $Memory.ContainsKey($key)) { $Memory[$key] = @{} } }
@@ -332,17 +363,23 @@ function Get-AmbZoneDecision {
             if ($null -eq $room.humidity) { $Memory.humid[$room.serial] = $false; continue }
             if (& $toggle $Memory.humid $room.serial ($room.humidity -ge $room.humidity_on) ($room.humidity -lt $room.humidity_off)) { $room }
         })
-    $humid = @($wet | Where-Object { $null -eq $Outdoor.absolute -or $null -eq $_.absolute -or $Outdoor.absolute -le $_.absolute - 0.5 })
+    # Fresh air comes in through the other rooms; a unit alone reverses and takes in its own.
+    $humid = @(foreach ($room in $wet) {
+            $incoming = @($Rooms | Where-Object { ($Rooms.Count -eq 1 -or $_.serial -ne $room.serial) -and $null -ne $_.outdoor.absolute } | ForEach-Object { $_.outdoor.absolute } | Measure-Object -Average)
+            if ($null -eq $room.absolute -or -not $incoming.Count -or $incoming[0].Average -le $room.absolute - 0.5) { $room }
+        })
     $stale = @(foreach ($room in $Rooms) {
             if (& $toggle $Memory.air $room.serial ($null -ne $room.air -and $room.air -ge $Zone.air_limit) ($null -eq $room.air -or $room.air -lt $Zone.air_limit * 0.8)) { $room }
         })
     $temperatures = @($Rooms | Where-Object { $null -ne $_.temperature } | ForEach-Object { $_.temperature })
     $inside = if ($temperatures.Count) { ($temperatures | Measure-Object -Average).Average } else { $null }
-    $known = $null -ne $inside -and $null -ne $Outdoor.temperature
+    $outsides = @($Rooms | Where-Object { $null -ne $_.outdoor.temperature } | ForEach-Object { $_.outdoor.temperature })
+    $outside = if ($outsides.Count) { ($outsides | Measure-Object -Average).Average } else { $null }
+    $known = $null -ne $inside -and $null -ne $outside
     $summer = $Settings.summer_temperature
-    $hot = & $toggle $flags hot ($known -and $inside -ge $summer -and $Outdoor.temperature -ge $inside + 1) (-not $known -or $inside -lt $summer - 1 -or $Outdoor.temperature -lt $inside)
-    $cooling = & $toggle $flags cooling ($Zone.cooling -and $known -and $inside -ge $summer + 1 -and $Outdoor.temperature -le $inside - 2) `
-        (-not $Zone.cooling -or -not $known -or $inside -lt $summer -or $Outdoor.temperature -gt $inside - 1)
+    $hot = & $toggle $flags hot ($known -and $inside -ge $summer -and $outside -ge $inside + 1) (-not $known -or $inside -lt $summer - 1 -or $outside -lt $inside)
+    $cooling = & $toggle $flags cooling ($Zone.cooling -and $known -and $inside -ge $summer + 1 -and $outside -le $inside - 2) `
+        (-not $Zone.cooling -or -not $known -or $inside -lt $summer -or $outside -gt $inside - 1)
 
     # Warm air from outside only when a room really needs it, and then through the heat exchanger.
     if ($hot) {
@@ -498,9 +535,7 @@ function Update-AmbZone {
     param([Parameter(Mandatory)][hashtable]$State, [DateTime]$Now = [DateTime]::UtcNow)
     $config = $State.ZoneConfig
     $settings = $config.settings
-    $outdoor = @{ temperature = Get-AmbNumber $State $settings.outdoor_temperature_entity; humidity = Get-AmbNumber $State $settings.outdoor_humidity_entity; absolute = $null }
-    if ($null -ne $outdoor.temperature -and $null -ne $outdoor.humidity) { $outdoor.absolute = Get-AmbAbsoluteHumidity $outdoor.temperature $outdoor.humidity }
-    $State.Outdoor = $outdoor
+    $State.Outdoor = Get-AmbOutdoor $State
     foreach ($zone in $config.zones) {
         if (-not $State.ZoneRun[$zone.id]) { $State.ZoneRun[$zone.id] = @{ Memory = @{}; Light = 'day'; LightNew = $null; LightSince = $Now; Quiet = $false; Reason = 'starting'; Period = 'day'; Rooms = @(); Shown = '' } }
         $run = $State.ZoneRun[$zone.id]
@@ -511,7 +546,7 @@ function Update-AmbZone {
         $run.Quiet = [bool]@($zone.quiet_entities | Where-Object { "$(Get-AmbValue $State $_)" -in 'on', 'true', 'home', 'occupied', 'detected', '1' }).Count
         $run.Period = if ($run.Quiet) { 'quiet' } else { $run.Light }
         $run.Rooms = @(foreach ($unit in $zone.units) { Get-AmbRoom $State $unit })
-        $decision = Get-AmbZoneDecision -Zone $zone -Settings $settings -Rooms $run.Rooms -Outdoor $outdoor -Memory $run.Memory -Now $Now
+        $decision = Get-AmbZoneDecision -Zone $zone -Settings $settings -Rooms $run.Rooms -Memory $run.Memory -Now $Now
         if ($run.Reason -ne $decision.reason) {
             $out = @($decision.extract | ForEach-Object { Get-AmbUnitName $State $_ }) -join ', '
             Write-AmbLog $State "Zone $($zone.name): $($decision.reason)$(if ($out) { ", out: $out" })"
@@ -524,7 +559,7 @@ function Update-AmbZone {
                 if (-not $State.Devices.TryGetValue($unit.serial, [ref]$device) -or -not $device.Online -or $null -eq $device.Status) { continue }
                 try {
                     if ((Get-AmbUnitSetting $State $unit.serial air_zone) -eq '' -or -not (Test-AmbMaster $device)) { Set-AmbStandalone $State $device; continue }
-                    Send-AmbTarget $State $device (Get-AmbUnitTarget -Decision $decision -Zone $zone -Unit $unit -Index $i -Period $run.Period -HalfCycle $settings.half_cycle -Now $Now) $Now
+                    Send-AmbTarget $State $device (Get-AmbUnitTarget -Decision $decision -Zone $zone -Unit $unit -Index $i -Period $run.Period -HalfCycle $(if ($zone.half_cycle) { $zone.half_cycle } else { $settings.half_cycle }) -Now $Now) $Now
                 }
                 catch { Write-AmbLog $State "Zone $($zone.name): $($_.Exception.Message)" warning }
             }

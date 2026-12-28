@@ -21,7 +21,8 @@ BeforeAll {
     }
     function Decide([object[]]$Rooms, [hashtable]$Outdoor = (Outside), [hashtable]$Memory = @{}, [int]$Minute = 0, [hashtable]$Zone = @{}) {
         $c = ConvertTo-AmbZoneConfig (Config $Zone)
-        Get-AmbZoneDecision -Zone $c.zones[0] -Settings $c.settings -Rooms $Rooms -Outdoor $Outdoor -Memory $Memory -Now $start.AddMinutes($Minute)
+        foreach ($room in $Rooms) { if (-not $room.ContainsKey('outdoor')) { $room.outdoor = $Outdoor } }
+        Get-AmbZoneDecision -Zone $c.zones[0] -Settings $c.settings -Rooms $Rooms -Memory $Memory -Now $start.AddMinutes($Minute)
     }
     function NewState([hashtable]$Zone = @{}, [hashtable]$Values = @{}) {
         $dir = Join-Path $TestDrive ([guid]::NewGuid()); $null = New-Item -ItemType Directory $dir
@@ -114,6 +115,13 @@ Describe 'Decision' {
         $d.pattern, $d.reason, $d.speed | Should -Be 'pendulum', 'humid_outside', 'low'
     }
     It 'dries with cold humid winter air' { (Decide @((Room $bath 70 20), (Room $office 50 20)) (Outside 2 97)).reason | Should -Be 'humidity' }
+    It 'judges the air where it comes in' {
+        $wet, $dry = (Room $bath 70 20), (Room $office 50 20)
+        $wet.outdoor = Outside 30 80; $dry.outdoor = Outside 15 50
+        (Decide @($wet, $dry)).reason | Should -Be 'humidity'
+        $wet.outdoor, $dry.outdoor = $dry.outdoor, $wet.outdoor
+        (Decide @($wet, $dry)).reason | Should -Be 'humid_outside'
+    }
     It 'stops when it is warmer outside in summer' { (Decide @((Room $bath 50 25), (Room $office 50 25)) (Outside 31 30)).pattern | Should -Be 'off' }
     It 'still dries on a hot day, through the heat exchanger' {
         $d = Decide @((Room $bath 75 25), (Room $office 50 25)) (Outside 31 30)
@@ -212,6 +220,29 @@ Describe 'Values of a room' {
     }
 }
 
+Describe 'Outdoor air' {
+    BeforeAll {
+        $values = @{ 'sensor.north' = '18'; 'sensor.garden' = '20'; 'weather#temperature' = 22; 'weather#humidity' = 60 }
+        function Outdoor([string]$Own, [string]$General, [hashtable]$Data = $values) {
+            $s = NewState @{} $Data
+            $c = Config @{} @{ outdoor_temperature_entity = $General }; $c.zones[0].units[0].outdoor_temperature_entity = $Own
+            Set-AmbZoneConfig $s $c
+            $r = (Get-AmbRoom $s $s.ZoneConfig.zones[0].units[0]).outdoor
+            $r.temperature, $r.temperature_source
+        }
+    }
+    It 'prefers the sensor of the unit' { Outdoor sensor.north sensor.garden | Should -Be 18, 'own' }
+    It 'then takes the general one' { Outdoor '' sensor.garden | Should -Be 20, 'general' }
+    It 'then takes the weather of Home Assistant' { Outdoor '' '' | Should -Be 22, 'weather' }
+    It 'goes on when a sensor has failed' { Outdoor sensor.broken sensor.garden | Should -Be 20, 'general' }
+    It 'knows nothing without any source' { Outdoor '' '' @{} | Should -Be $null, 'none' }
+    It 'combines temperature and humidity from different sources' {
+        $s = NewState @{} $values
+        $o = Get-AmbOutdoor $s @{ outdoor_temperature_entity = 'sensor.north'; outdoor_humidity_entity = '' }
+        $o.temperature, $o.humidity, $o.absolute | Should -Be 18, 60, (Get-AmbAbsoluteHumidity 18 60)
+    }
+}
+
 Describe 'Control of the units' {
     BeforeEach {
         $s = NewState @{ quiet_entities = 'binary_sensor.bed' } @{ 'sun.sun#elevation' = 30; 'sensor.bath' = '50'; 'sensor.office' = '50'; 'binary_sensor.bed' = 'off' }
@@ -239,6 +270,16 @@ Describe 'Control of the units' {
             $s.Devices[$bath].Target.Mode | Should -Be $(if ($Wet -eq 'bath') { 'extraction' } else { 'intake' })
             $s.Devices[$office].Target.Mode | Should -Be $(if ($Wet -eq 'bath') { 'intake' } else { 'extraction' })
         }
+    }
+    It 'uses the interval of the zone, otherwise the general one' {
+        foreach ($case in @(0, 140), @(200, 200)) {
+            $c = Config @{ half_cycle = $case[0] } @{ half_cycle = 140 }
+            Set-AmbZoneConfig $s $c
+            $begin = [DateTime]::UnixEpoch.AddSeconds(2 * $case[1] * 10000)
+            $modes = foreach ($second in 1, ($case[1] - 1), ($case[1] + 1)) { Update-AmbZone $s $begin.AddSeconds($second); $s.Devices[$bath].Target.Mode }
+            $modes | Should -Be 'intake', 'intake', 'extraction'
+        }
+        { Set-AmbZoneConfig $s (Config @{ half_cycle = 20 }) } | Should -Throw
     }
     It 'gets quiet when somebody is in bed' {
         $s.Values.Data['binary_sensor.bed'] = 'on'
