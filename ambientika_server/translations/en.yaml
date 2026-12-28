@@ -41,6 +41,12 @@ configuration:
   dns_upstream:
     name: "DNS: forward to"
     description: "IP address of the DNS server for all other queries, for example your router."
+  cloud_username:
+    name: "Ambientika account: e-mail"
+    description: "Optional. Loads names and zones of the units from the cloud of the manufacturer. Control stays local."
+  cloud_password:
+    name: "Ambientika account: password"
+    description: "The password of the Ambientika app."
 network:
   11000/tcp: Connections of the units (do not change)
   53/udp: DNS server, clear if another app needs port 53

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.0
+
+- With the login of the manufacturer's app, the names and zones of all units are loaded from the cloud. Units are then grouped automatically.
+
 ## 0.4.0
 
 - The web page shows master and slaves of a zone as one group, with the values of all units.

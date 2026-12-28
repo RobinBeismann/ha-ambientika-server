@@ -25,6 +25,7 @@ Start-PodeServer -Threads 4 -RootPath $PSScriptRoot -DisableTermination -Disable
     $state = New-AmbState -Config $options.Config
     $state.Root = $options.Root
     Import-AmbSetting $state
+    Import-AmbCloudCache $state
     $null = Set-PodeState -Name 'amb' -Value $state
 
     Add-PodeEndpoint -Address * -Port $options.DevicePort -Protocol Tcp -Name 'units'
@@ -55,6 +56,9 @@ Start-PodeServer -Threads 4 -RootPath $PSScriptRoot -DisableTermination -Disable
             $null = Invoke-PodeTask -Name 'worker'
         }
     }
+
+    # Names and zones from the cloud, separate from the worker so that a slow answer delays no command.
+    Add-PodeTimer -Name 'cloud' -Interval 60 -OnStart -ScriptBlock { Update-AmbCloud (Get-PodeState -Name 'amb') }
 
     Add-PodeRoute -Method Get -Path '/' -EndpointName 'web' -ScriptBlock {
         Write-PodeHtmlResponse -Value ([IO.File]::ReadAllText("$((Get-PodeState -Name 'amb').Root)/web/index.html"))

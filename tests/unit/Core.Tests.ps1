@@ -364,7 +364,64 @@ Describe 'Names and groups' {
         (Get-AmbOverview $s).devices[0].follows | Should -Be ''
     }
     It 'refuses <label>' -ForEach @(
-        @{ label = 'an empty name'; v = @{ name = ' ' } }, @{ label = 'a wrong serial'; v = @{ master = '12' } }
+        @{ label = 'a long name'; v = @{ name = 'x' * 61 } }, @{ label = 'a wrong serial'; v = @{ master = '12' } }
         @{ label = 'itself as master'; v = @{ master = '001122334455' } }, @{ label = 'unknown settings'; v = @{ x = '1' } }
     ) { { Set-AmbUnitSetting (NewState) '001122334455' $v } | Should -Throw }
+}
+
+Describe 'Names from the cloud' {
+    BeforeAll {
+        # Shape of /House/houses-info; two houses use the same zone numbers.
+        $script:houses = @'
+[{"id":1,"name":"Haus","rooms":[
+  {"id":1,"name":"Bad","devices":[{"id":1,"name":"Bad 2","serialNumber":"001122334455","role":"Master","zoneIndex":3}]},
+  {"id":2,"name":"Arbeit","devices":[{"id":2,"name":" Arbeitszimmer ","serialNumber":"AABBCCDDEE01","role":"SlaveOppositeMaster","zoneIndex":3},
+                                   {"id":3,"name":"Allein","serialNumber":"AABBCCDDEE02","role":"SlaveEqualMaster","zoneIndex":5}]}]},
+ {"id":2,"name":"Ferienhaus","zones":[{"rooms":[{"devices":[{"name":"Fremd","serialNumber":"AABBCCDDEE03","role":1,"zoneIndex":3}]}]}]}]
+'@
+        function CloudState { NewState @{ cloud_username = 'u'; cloud_password = 'p' } }
+    }
+    AfterEach { Remove-Item "$TestDrive/cloud.json", "$TestDrive/settings.json" -ErrorAction Ignore }
+    It 'finds names and the master of the same house and zone' {
+        $u = ConvertFrom-AmbCloudHouse ($houses | ConvertFrom-Json -AsHashtable -NoEnumerate)
+        $u.Count | Should -Be 4
+        $u['001122334455'].name | Should -Be 'Bad 2'; $u['001122334455'].master | Should -Be ''
+        $u['AABBCCDDEE01'].name | Should -Be 'Arbeitszimmer'; $u['AABBCCDDEE01'].master | Should -Be '001122334455'
+        $u['AABBCCDDEE02'].master | Should -Be ''; $u['AABBCCDDEE03'].master | Should -Be ''
+    }
+    It 'renames connected units and remembers the names' {
+        Mock Invoke-RestMethod -ModuleName AmbientikaCore { [pscustomobject]@{ jwtToken = 'token' } }
+        Mock Invoke-WebRequest -ModuleName AmbientikaCore { [pscustomobject]@{ Content = $houses } }
+        $s = CloudState; $u = Connect $s; $null = Flush $s
+        Update-AmbCloud $s
+        $u.Device.Name | Should -Be 'Bad 2'
+        ((Flush $s)['homeassistant/fan/ambientika_001122334455/ventilation/config'] | ConvertFrom-Json).device.name | Should -Be 'Bad 2'
+        Should -Invoke Invoke-WebRequest -ModuleName AmbientikaCore -ParameterFilter { $Headers.Authorization -eq 'Bearer token' } -Times 1
+        Update-AmbCloud $s
+        Should -Invoke Invoke-RestMethod -ModuleName AmbientikaCore -Times 1 -Exactly
+        $again = CloudState; Import-AmbCloudCache $again
+        (Connect $again).Device.Name | Should -Be 'Bad 2'
+    }
+    It 'prefers the web page over the cloud and the cloud over the options' {
+        $s = NewState @{ devices = @(@{ serial = '001122334455'; name = 'Option' }) }
+        Get-AmbUnitName $s '001122334455' | Should -Be 'Option'
+        $s.Cloud = @{ '001122334455' = @{ name = 'Cloud'; master = '' } }
+        Get-AmbUnitName $s '001122334455' | Should -Be 'Cloud'
+        Set-AmbUnitSetting $s '001122334455' @{ name = 'Web' }
+        Get-AmbUnitName $s '001122334455' | Should -Be 'Web'
+        Set-AmbUnitSetting $s '001122334455' @{ name = '' }
+        Get-AmbUnitName $s '001122334455' | Should -Be 'Cloud'
+    }
+    It 'keeps known names when the cloud is not reachable and tries again soon' {
+        Mock Invoke-RestMethod -ModuleName AmbientikaCore { throw 'offline' }
+        $s = CloudState; $s.Cloud = @{ '001122334455' = @{ name = 'Alt'; master = '' } }
+        Update-AmbCloud $s
+        $s.Cloud['001122334455'].name | Should -Be 'Alt'
+        ($s.CloudNext - [DateTime]::UtcNow).TotalMinutes | Should -BeLessThan 11
+    }
+    It 'does nothing without a login' {
+        Mock Invoke-RestMethod -ModuleName AmbientikaCore { throw 'must not be called' }
+        Update-AmbCloud (NewState)
+        Should -Invoke Invoke-RestMethod -ModuleName AmbientikaCore -Times 0 -Exactly
+    }
 }

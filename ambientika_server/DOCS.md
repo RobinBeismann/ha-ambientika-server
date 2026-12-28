@@ -27,7 +27,11 @@ Gilt der DNS-Server für das ganze Netz, hat bei ausgeschaltetem Home Assistant 
 
 ## Gruppen
 
-Die Weboberfläche zeigt einen Master zusammen mit seinen Slaves. Die Lüfter melden nur ihre Rolle, nicht zu welchem Master sie gehören. Deshalb unter **Einstellungen** beim Slave einmalig den Master auswählen oder ihn in der Option **Geräte** eintragen. Die Zuordnung ist nur für die Anzeige; welchem Master ein Slave wirklich folgt, legt die Einrichtung in der Südwind-App fest.
+Die Weboberfläche zeigt einen Master zusammen mit seinen Slaves. Die Lüfter melden weder ihren Namen noch, zu welchem Master sie gehören; beides kennt nur die Cloud des Herstellers.
+
+**Automatisch:** In der Konfiguration E-Mail und Passwort der Südwind-App eintragen. Die App lädt dann Namen und Zonen aller Lüfter beim Start und danach alle sechs Stunden. Sie liest dort nur und speichert das Ergebnis, damit Namen auch ohne Internet bleiben. Das Passwort liegt in der Konfiguration der App und wird nur an `app.ambientika.eu` gesendet.
+
+**Ohne Login:** Unter **Einstellungen** beim Slave einmalig den Master auswählen oder ihn in der Option **Geräte** eintragen. Die Zuordnung ist nur für die Anzeige; welchem Master ein Slave wirklich folgt, legt die Einrichtung in der Südwind-App fest.
 
 ## Bedienung
 
@@ -70,7 +74,7 @@ Nicht enthalten sind Werte, die es nur in der Cloud gibt (Zeitplan-Kalender, Rä
 
 ## Optionen
 
-- **Geräte:** Name und bei Slaves der Master, je Seriennummer. Werte aus der Weboberfläche haben Vorrang. Die Seriennummer steht in der Weboberfläche und entspricht der MAC-Adresse.
+- **Geräte:** Name und bei Slaves der Master, je Seriennummer. Vorrang haben Werte aus der Weboberfläche, danach die aus der Cloud. Die Seriennummer steht in der Weboberfläche und entspricht der MAC-Adresse.
 - **Außentemperatur und Außenfeuchte:** Zwei Entitäten aus Home Assistant. Der Modus Smart berücksichtigt das Außenwetter, das sonst die Cloud liefert. Der Server beantwortet damit die regelmäßigen 8-Byte-Anfragen der Lüfter; dass diese das Wetter abfragen, ist eine Vermutung.
 - **MQTT:** Nur für einen Broker, den Home Assistant nicht kennt.
 - **Protokollstufe `debug`:** Zeigt jeden Frame, hilfreich für Fehlerberichte.

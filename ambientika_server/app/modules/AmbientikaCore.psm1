@@ -5,7 +5,7 @@
 #>
 Set-StrictMode -Version 3.0
 
-$script:Version = '0.4.0'
+$script:Version = '0.5.0'
 # Settings that the official app offers in each mode; all other modes take none.
 $script:ModeSettings = @{
     smart             = @('light_sensor_level')
@@ -32,6 +32,7 @@ function New-AmbState {
         weather_temperature_entity = ''; weather_humidity_entity = ''
         enable_raw_commands = $false; log_level = 'info'
         dns_enabled = $false; dns_redirect_ip = ''; dns_upstream = ''; dns_name = 'app.ambientika.eu'; dns_port = 53
+        cloud_username = ''; cloud_password = ''; cloud_url = 'https://app.ambientika.eu:4521'
         data_path = '/data'; supervisor_token = ''; supervisor_url = 'http://supervisor'
     }
     foreach ($key in @($Config.Keys)) { if ($null -ne $Config[$key]) { $defaults[$key] = $Config[$key] } }
@@ -42,6 +43,8 @@ function New-AmbState {
             Outbox      = [System.Collections.Concurrent.ConcurrentQueue[hashtable]]::new()
             Log         = [System.Collections.Concurrent.ConcurrentQueue[string]]::new()
             Settings    = [hashtable]::Synchronized(@{})
+            Cloud       = @{}
+            CloudNext   = [DateTime]::MinValue
             Weather     = $null
             MqttStatus  = 'not connected'
             MqttOnline  = $false
@@ -97,14 +100,113 @@ function Import-AmbSetting {
 }
 
 function Get-AmbUnitSetting {
-    <# Value from the web page first, then from the options of the app. #>
+    <# Value from the web page first, then from the cloud of the manufacturer, then from the options. #>
     param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][string]$Serial, [Parameter(Mandatory)][string]$Name)
     $saved = $State.Settings[$Serial]
     if ($saved -and $saved.ContainsKey($Name)) { return [string]$saved[$Name] }
+    $cloud = $State.Cloud[$Serial]
+    if ($cloud -and $cloud[$Name]) { return [string]$cloud[$Name] }
     foreach ($entry in @($State.Config.devices)) {
         if ($entry -and ([string]$entry.serial -replace '[^0-9A-Fa-f]', '') -eq $Serial -and $entry.ContainsKey($Name)) { return [string]$entry[$Name] }
     }
     return ''
+}
+
+function Get-AmbUnitName {
+    param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][string]$Serial)
+    $name = Get-AmbUnitSetting $State $Serial name
+    if ($name) { return $name }
+    return "Ambientika $($Serial.Substring(6))"
+}
+
+function Update-AmbUnitName {
+    <# Take over a changed name and tell Home Assistant. #>
+    param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][hashtable]$Device)
+    $name = Get-AmbUnitName $State $Device.Serial
+    if ($name -eq $Device.Name) { return }
+    $Device.Name = $name
+    Publish-AmbDiscovery $State $Device
+}
+
+function ConvertFrom-AmbCloudHouse {
+    <#
+        Names and masters from the answer of /House/houses-info. Units are searched at
+        any depth, because rooms and zones are nested differently between versions.
+    #>
+    param([AllowNull()][object]$Houses)
+    $units = @{}
+    $index = 0
+    foreach ($house in @($Houses)) {
+        $index++
+        $queue = [System.Collections.Generic.Queue[object]]::new()
+        $queue.Enqueue($house)
+        while ($queue.Count) {
+            $item = $queue.Dequeue()
+            if ($item -is [System.Collections.IDictionary]) {
+                if ($item['serialNumber']) {
+                    $serial = ([string]$item['serialNumber'] -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()
+                    if ($serial.Length -ne 12) { continue }
+                    if (-not $units.ContainsKey($serial)) { $units[$serial] = @{ name = ''; zone = ''; role = '' } }
+                    if ($item['name']) { $units[$serial].name = ([string]$item['name']).Trim() }
+                    if ($null -ne $item['zoneIndex']) { $units[$serial].zone = "$index/$($item['zoneIndex'])" }
+                    if ($null -ne $item['role']) { $units[$serial].role = [string]$item['role'] }
+                    continue
+                }
+                foreach ($value in $item.Values) { if ($null -ne $value) { $queue.Enqueue($value) } }
+            }
+            elseif ($item -is [System.Collections.IList]) { foreach ($value in $item) { if ($null -ne $value) { $queue.Enqueue($value) } } }
+        }
+    }
+    $masters = @{}
+    foreach ($serial in $units.Keys) {
+        $unit = $units[$serial]
+        if ($unit.zone -and $unit.role -in 'Master', '0') { $masters[$unit.zone] = $serial }
+    }
+    $result = @{}
+    foreach ($serial in $units.Keys) {
+        $unit = $units[$serial]
+        $master = if ($unit.zone -and $unit.role -notin 'Master', '0' -and $masters.ContainsKey($unit.zone)) { $masters[$unit.zone] } else { '' }
+        $result[$serial] = @{ name = $unit.name; master = $master }
+    }
+    return $result
+}
+
+function Import-AmbCloudCache {
+    param([Parameter(Mandatory)][hashtable]$State)
+    $path = Join-Path $State.Config.data_path 'cloud.json'
+    if (-not $State.Config.cloud_username -or -not (Test-Path -LiteralPath $path)) { return }
+    try { $State.Cloud = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json -AsHashtable }
+    catch { Write-AmbLog $State "Saved cloud names could not be read: $($_.Exception.Message)" warning }
+}
+
+function Update-AmbCloud {
+    <# Read names and zones from the cloud every 6 hours. Only reads; nothing is ever changed there. #>
+    param([Parameter(Mandatory)][hashtable]$State)
+    $c = $State.Config
+    if (-not ($c.cloud_username -and $c.cloud_password) -or [DateTime]::UtcNow -lt $State.CloudNext) { return }
+    $State.CloudNext = [DateTime]::UtcNow.AddHours(6)
+    try {
+        $login = Invoke-RestMethod "$($c.cloud_url)/Users/authenticate" -Method Post -ContentType 'application/json' -TimeoutSec 20 `
+            -Body (@{ username = $c.cloud_username; password = $c.cloud_password } | ConvertTo-Json)
+        if (-not $login.jwtToken) { throw 'no token received' }
+        $answer = Invoke-WebRequest "$($c.cloud_url)/House/houses-info" -Headers @{ Authorization = "Bearer $($login.jwtToken)" } -TimeoutSec 20
+        $units = ConvertFrom-AmbCloudHouse ($answer.Content | ConvertFrom-Json -AsHashtable -NoEnumerate)
+        if (-not $units.Count) { throw 'the account contains no units' }
+        $State.Cloud = $units
+        Write-AmbLog $State "Cloud: names of $($units.Count) units loaded"
+    }
+    catch {
+        $response = $_.Exception.PSObject.Properties['Response']
+        $code = if ($response -and $response.Value) { [int]$response.Value.StatusCode } else { 0 }
+        # Never repeat a refused login quickly, the account could be locked.
+        if ($code -in 400, 401, 403) { Write-AmbLog $State "Cloud: login refused ($code), check user name and password" warning; return }
+        $State.CloudNext = [DateTime]::UtcNow.AddMinutes(10)
+        Write-AmbLog $State "Cloud: names not available: $($_.Exception.Message)" warning
+        return
+    }
+    foreach ($device in $State.Devices.Values) { Update-AmbUnitName $State $device }
+    try { $State.Cloud | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $c.data_path 'cloud.json') }
+    catch { Write-AmbLog $State "Cloud names could not be saved: $($_.Exception.Message)" warning }
 }
 
 function Set-AmbUnitSetting {
@@ -115,7 +217,7 @@ function Set-AmbUnitSetting {
         $value = ([string]$Values[$key]).Trim()
         switch ($key) {
             'command_flag' { if ($value -ne 'auto' -and $value -notin (Get-AmbCommandFlag)) { throw "Invalid command flag '$value'" } }
-            'name' { if ($value.Length -notin 1..60) { throw 'The name needs 1 to 60 characters' } }
+            'name' { if ($value.Length -gt 60) { throw 'The name can have up to 60 characters' } }
             'master' {
                 $value = ($value -replace '[:\-]', '').ToUpperInvariant()
                 if ($value -and $value -notmatch '^[0-9A-F]{12}$') { throw "Invalid serial '$value'" }
@@ -130,6 +232,8 @@ function Set-AmbUnitSetting {
     try {
         $new = if ($State.Settings[$Serial]) { $State.Settings[$Serial].Clone() } else { @{} }
         foreach ($key in $clean.Keys) { $new[$key] = $clean[$key] }
+        # An empty name goes back to the one from the cloud or the options.
+        if ($new.ContainsKey('name') -and -not $new.name) { $new.Remove('name') }
         $State.Settings[$Serial] = $new
         $State.Settings | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath "$path.tmp"
         Move-Item -LiteralPath "$path.tmp" -Destination $path -Force
@@ -138,10 +242,7 @@ function Set-AmbUnitSetting {
     finally { [System.Threading.Monitor]::Exit($State.Settings.SyncRoot) }
     $device = $null
     if (-not $State.Devices.TryGetValue($Serial, [ref]$device)) { return }
-    if ($clean['name'] -and $clean['name'] -ne $device.Name) {
-        $device.Name = $clean['name']
-        Publish-AmbDiscovery $State $device
-    }
+    Update-AmbUnitName $State $device
     Publish-AmbState $State $device
 }
 
@@ -162,8 +263,7 @@ function Get-AmbDevice {
     param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][string]$Serial)
     $device = $null
     if ($State.Devices.TryGetValue($Serial, [ref]$device)) { return $device }
-    $name = Get-AmbUnitSetting $State $Serial name
-    if (-not $name) { $name = "Ambientika $($Serial.Substring(6))" }
+    $name = Get-AmbUnitName $State $Serial
     $device = [hashtable]::Synchronized(@{
             Serial = $Serial; Name = $name; Header = 0; Status = $null; Firmware = $null
             Response = $null; ConnectionId = $null; Online = $false; LastSeen = [DateTime]::MinValue

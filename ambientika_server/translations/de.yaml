@@ -41,6 +41,12 @@ configuration:
   dns_upstream:
     name: "DNS: Weiterleitung an"
     description: "IP-Adresse des DNS-Servers für alle anderen Anfragen, z. B. die des Routers."
+  cloud_username:
+    name: "Südwind-Konto: E-Mail"
+    description: "Optional. Lädt Namen und Zonen der Lüfter aus der Südwind-Cloud. Gesteuert wird weiterhin nur lokal."
+  cloud_password:
+    name: "Südwind-Konto: Passwort"
+    description: "Das Passwort der Südwind-App."
 network:
   11000/tcp: Verbindungen der Lüfter (nicht ändern)
   53/udp: DNS-Server, leeren, falls eine andere App Port 53 nutzt
