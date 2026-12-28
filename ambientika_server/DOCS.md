@@ -79,11 +79,13 @@ Pro Lüfter gibt es je eine Stufe (oder Aus) für Tag, Dämmerung, Nacht und Ruh
 
 Die Lüfter verbinden sich immer selbst mit dem Server; die App kann sie nicht anrufen. Nach einem Ausfall von Netz oder Home Assistant bleiben manche an einer toten Verbindung oder an der Cloud des Herstellers hängen. Fehlt ein Lüfter länger als 5 Minuten (einstellbar), lässt die App ihn deshalb vom WLAN-Controller trennen. Danach meldet er sich neu an. Klappt es nicht, wiederholt sie das mit wachsenden Pausen bis zu einer Stunde.
 
-- **auto:** nutzt die Integration **UniFi Network** oder **TP-Link Omada** in Home Assistant. Bei UniFi muss der Lüfter dort als Gerät bekannt sein, und das Konto braucht Schreibrechte.
+- **auto:** nutzt die Integration **UniFi Network** oder **TP-Link Omada** in Home Assistant. Die Standardoptionen der Integration genügen. Das UniFi-Konto braucht Schreibrechte (Administrator der Site); mit reinen Leserechten schlägt das Trennen fehl.
 - **script.name:** eigenes Skript für andere Controller. Es bekommt `mac`, `serial` und `name`.
 - **off:** abgeschaltet.
 
-Das ersetzt nicht die Sperre des Internetzugangs: Solange die Lüfter einen zweiten DNS-Server erreichen, können sie bei jedem Neustart zur Cloud wechseln.
+**Dauerhafte Lösung ohne Umweg über DNS:** Die Serveradresse lässt sich im Lüfter selbst ändern, einmal je Gerät über Bluetooth. Der Lüfter meldet sich dort als `VMC_<MAC>`. In die Characteristic `0000c302-0000-1000-8000-00805f9b34fb` nacheinander `H_<IP von Home Assistant>:11000`, `S_<WLAN-Name>` und `P_<WLAN-Passwort>` schreiben. Eine Meldung „invalid length“ ist dabei normal. Zurück geht es mit `H_app.ambientika.eu:11000`. Das stammt aus den Projekten alexlenk/ambientika-local-control-ha-addon und ambientika-local-app und wurde hier noch nicht getestet. Home Assistant braucht dann eine feste IP-Adresse.
+
+Das Trennen ersetzt nicht die Sperre des Internetzugangs: Solange die Lüfter einen zweiten DNS-Server erreichen, können sie bei jedem Neustart zur Cloud wechseln.
 
 ### Gut zu wissen
 

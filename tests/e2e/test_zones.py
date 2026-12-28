@@ -145,6 +145,10 @@ def test_missing_unit_is_thrown_out_of_the_wifi(zone_app, pair, ha):
     zone = {"name": "A", "units": [{"serial": BATH}, {"serial": OFFICE}]}
     kick = lambda: requests.post(f"{zone_app.url}/api/reconnect/{OFFICE}", json={}, timeout=30)
     zone_app.zones(zone, reconnect_action="auto")
+    # The UniFi action of Home Assistant takes any device that has the MAC as connection.
+    template = "{% for e in integration_entities('mqtt') %}{{ device_attr(device_id(e), 'connections') }}{% endfor %}"
+    find = lambda: requests.post(f"{ha.url}/api/template", json={"template": template}, headers=ha.headers, timeout=10).text.lower()
+    wait_for(lambda: "'mac', 'aa:00:00:00:00:02'" in find(), 20, "MAC in the device registry")
     office.disconnect()
     wait_for(lambda: [x["serial"] for x in zone_app.state()["control"]["lost"]] == [OFFICE], 130, "missing unit")
     answer = kick()

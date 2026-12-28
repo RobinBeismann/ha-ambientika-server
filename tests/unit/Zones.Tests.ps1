@@ -412,13 +412,13 @@ Describe 'Units that do not come back' {
         Status $s $bath -Response ([ZoneResponse]::new())
         $calls = [System.Collections.Generic.List[string]]::new()
         $global:reconnectCalls = $calls
-        Mock Invoke-RestMethod { $global:reconnectCalls.Add("$Uri $Body"); if ($Uri -like '*/template') { [pscustomobject]@{ id = 'dev1' } } } -ModuleName AmbientikaZones
+        Mock Invoke-RestMethod { $global:reconnectCalls.Add("$Uri $Body"); if ($Uri -like '*/template') { [pscustomobject]@{ id = 'dev1' } } elseif ($Uri -like '*/services') { @([pscustomobject]@{ domain = 'light' }, [pscustomobject]@{ domain = 'unifi' }) } } -ModuleName AmbientikaZones
     }
     It 'throws out only the missing unit, by its own MAC' {
         Update-AmbLostUnit $s
-        $calls.Count | Should -Be 2
-        $calls[0] | Should -Match 'aa:00:00:00:00:02'
-        $calls[1] | Should -Match '(?s)services/unifi/reconnect_client .*dev1'
+        $calls.Count | Should -Be 3
+        $calls[1] | Should -Match 'aa:00:00:00:00:02'
+        $calls[2] | Should -Match '(?s)services/unifi/reconnect_client .*dev1'
     }
     It 'waits after a start and after the last sign of a unit' {
         $s.Started = [DateTime]::UtcNow.AddMinutes(-4)
@@ -453,10 +453,10 @@ Describe 'Units that do not come back' {
         $calls[-1] | Should -Match '(?s)tplink_omada/reconnect_client .*AA-00-00-00-00-02'
     }
     It 'explains when nothing can disconnect the unit' {
-        Mock Invoke-RestMethod { if ($Uri -like '*/template') { [pscustomobject]@{ id = '' } } } -ModuleName AmbientikaZones
+        Mock Invoke-RestMethod { @([pscustomobject]@{ domain = 'light' }) } -ModuleName AmbientikaZones
         { Update-AmbLostUnit $s } | Should -Not -Throw
-        $s.Lost[$office].Result | Should -Match 'no UniFi'
-        { Update-AmbLostUnit $s -Serial $office } | Should -Throw '*no UniFi*'
+        $s.Lost[$office].Result | Should -Match 'neither UniFi'
+        { Update-AmbLostUnit $s -Serial $office } | Should -Throw '*neither UniFi*'
     }
     It 'tells a unit with Wi-Fi from a dead one' {
         Set-AmbUnitSetting $s $office @{ air_zone = 14 }

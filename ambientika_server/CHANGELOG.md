@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.2
+
+- Reconnecting with UniFi works with the default options of the integration: units are found by the MAC of their own device.
+
 ## 0.8.1
 
 - The web page shows the general settings even while no unit is connected.

@@ -642,20 +642,23 @@ function Invoke-AmbReconnect {
         return $action
     }
     if ($action -ne 'auto') { throw 'reconnecting is switched off' }
-    $template = "{% set ns = namespace(id='') %}{% for e in integration_entities('unifi') %}{% set d = device_id(e) %}{% for c in (device_attr(d, 'connections') or []) if d %}" +
-    "{% if c[1] | lower == '$($mac.ToLowerInvariant())' %}{% set ns.id = d %}{% endif %}{% endfor %}{% endfor %}{{ {'id': ns.id} | to_json }}"
-    $found = Invoke-AmbHomeAssistant $State 'template' @{ template = $template }
-    if ($found -is [string]) { $found = $found | ConvertFrom-Json }
-    if ($found.id) {
+    $domains = @((Invoke-AmbHomeAssistant $State 'services') | ForEach-Object { $_.domain })
+    if ('unifi' -in $domains) {
+        # The action wants a device of Home Assistant and only reads its MAC. The own device of the
+        # unit has one, so it does not matter whether UniFi creates devices for its clients.
+        $template = "{% set ns = namespace(id='') %}{% for i in ['unifi', 'mqtt'] %}{% for e in integration_entities(i) if not ns.id %}{% set d = device_id(e) %}" +
+        "{% for c in (device_attr(d, 'connections') or []) if d %}{% if c[1] | lower == '$($mac.ToLowerInvariant())' %}{% set ns.id = d %}{% endif %}{% endfor %}{% endfor %}{% endfor %}{{ {'id': ns.id} | to_json }}"
+        $found = Invoke-AmbHomeAssistant $State 'template' @{ template = $template }
+        if ($found -is [string]) { $found = $found | ConvertFrom-Json }
+        if (-not $found.id) { throw 'Home Assistant has no device with the MAC of this unit yet' }
         $null = Invoke-AmbHomeAssistant $State 'services/unifi/reconnect_client' @{ device_id = $found.id }
         return 'UniFi'
     }
-    $omada = @((Invoke-AmbHomeAssistant $State 'services') | Where-Object { $_.domain -eq 'tplink_omada' })
-    if ($omada.Count) {
+    if ('tplink_omada' -in $domains) {
         $null = Invoke-AmbHomeAssistant $State 'services/tplink_omada/reconnect_client' @{ mac = $mac -replace ':', '-' }
         return 'Omada'
     }
-    throw 'no UniFi client with this MAC and no Omada controller found in Home Assistant'
+    throw 'neither UniFi Network nor TP-Link Omada is set up in Home Assistant'
 }
 
 function Update-AmbLostUnit {
