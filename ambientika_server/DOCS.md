@@ -12,6 +12,17 @@ Danach erscheinen die Lüfter in der Weboberfläche der App und als Geräte in H
 
 Am besten zuerst mit einem Gerät testen, etwa indem die DNS-Umleitung nur für dessen IP-Adresse gilt.
 
+### DNS-Server der App
+
+Kann der Router keine Namen umleiten, übernimmt das die App. Sie beantwortet nur `app.ambientika.eu` selbst und leitet alle anderen Anfragen unverändert weiter.
+
+1. In der Konfiguration **DNS-Server** einschalten, bei **Umleitung auf** die IP-Adresse von Home Assistant und bei **Weiterleitung an** den bisherigen DNS-Server (meist der Router) eintragen.
+2. Unter **Netzwerk** bei `53/udp` und `53/tcp` jeweils `53` eintragen und die App neu starten. Ist Port 53 schon belegt, z. B. durch AdGuard Home, startet die App nicht. Dann die Umleitung besser dort einrichten.
+3. Prüfen: `nslookup app.ambientika.eu <IP von Home Assistant>` muss die eingetragene Adresse liefern.
+4. Den Lüftern diesen DNS-Server geben: im DHCP-Server des Routers, möglichst nur für die Lüfter. Danach die Lüfter stromlos schalten.
+
+Gilt der DNS-Server für das ganze Netz, hat bei ausgeschaltetem Home Assistant kein Gerät mehr eine Namensauflösung. Der Router darf seine eigenen Anfragen nicht an die App schicken, wenn sie an ihn weiterleitet, sonst entsteht eine Schleife. Im Protokoll steht einmal pro Stunde und Gerät, für wen umgeleitet wurde. Anfragen von öffentlichen IP-Adressen werden ignoriert.
+
 **Solange die Umleitung aktiv ist, funktionieren die Südwind-App, deren Zeitpläne und Cloud-Integrationen für diese Lüfter nicht.** Zeitpläne lassen sich als Automation in Home Assistant anlegen. Zurück zur Cloud: DNS-Eintrag entfernen und den Lüfter stromlos schalten.
 
 ## Leise Befehle
@@ -51,7 +62,7 @@ Nicht enthalten sind Werte, die es nur in der Cloud gibt (Zeitplan-Kalender, Rä
 
 ## Sicherheit
 
-Das Protokoll der Lüfter kennt weder Anmeldung noch Verschlüsselung. Port 11000 darf deshalb nur im eigenen Netz erreichbar sein. Die Weboberfläche ist nur über Home Assistant erreichbar.
+Das Protokoll der Lüfter kennt weder Anmeldung noch Verschlüsselung. Die Ports 11000 und 53 dürfen deshalb nur im eigenen Netz erreichbar sein. Die Weboberfläche ist nur über Home Assistant erreichbar.
 
 ## Fehlersuche
 

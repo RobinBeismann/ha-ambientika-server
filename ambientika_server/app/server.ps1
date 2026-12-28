@@ -1,22 +1,25 @@
 <#
     Ambientika Server: control server for Ambientika Smart units, based on Pode.
       TCP 11000  units (they believe that this is app.ambientika.eu)
+      UDP/TCP 53 optional DNS server that redirects the units (option dns_enabled)
       HTTP 8099  web page and API (Home Assistant ingress)
 #>
 param(
     [int]$DevicePort = $(if ($env:DEVICE_PORT) { $env:DEVICE_PORT } else { 11000 }),
     [int]$WebPort = $(if ($env:WEB_PORT) { $env:WEB_PORT } else { 8099 }),
+    [int]$DnsPort = $(if ($env:DNS_PORT) { $env:DNS_PORT } else { 53 }),
     [string]$OptionsPath = '/data/options.json'
 )
 $ErrorActionPreference = 'Stop'
 Import-Module Pode -MaximumVersion 2.99.99
-foreach ($name in 'Protocol', 'Mqtt', 'Core') { Import-Module "$PSScriptRoot/modules/Ambientika$name.psm1" -Global -Force }
+foreach ($name in 'Protocol', 'Mqtt', 'Dns', 'Core') { Import-Module "$PSScriptRoot/modules/Ambientika$name.psm1" -Global -Force }
 
 $config = Import-AmbConfig -Path $OptionsPath
+$config.dns_port = $DnsPort
 $options = @{ DevicePort = $DevicePort; WebPort = $WebPort; Config = $config; Root = $PSScriptRoot }
 
 Start-PodeServer -Threads 4 -RootPath $PSScriptRoot -DisableTermination -DisableConsoleInput -Quiet {
-    foreach ($name in 'Protocol', 'Mqtt', 'Core') { Import-PodeModule -Path "$($options.Root)/modules/Ambientika$name.psm1" }
+    foreach ($name in 'Protocol', 'Mqtt', 'Dns', 'Core') { Import-PodeModule -Path "$($options.Root)/modules/Ambientika$name.psm1" }
     New-PodeLoggingMethod -Terminal | Enable-PodeErrorLogging -Levels Error, Warning
 
     $state = New-AmbState -Config $options.Config
@@ -44,8 +47,14 @@ Start-PodeServer -Threads 4 -RootPath $PSScriptRoot -DisableTermination -Disable
         try { Invoke-AmbWorker $state }
         catch { Write-AmbLog $state "Worker stopped: $($_.Exception.Message)" error }
     }
+    Add-PodeTask -Name 'dns' -Timeout -1 -ScriptBlock { Invoke-AmbDns (Get-PodeState -Name 'amb') }
+    Set-PodeTaskConcurrency -Maximum 4
     Add-PodeTimer -Name 'worker-watch' -Interval 5 -OnStart -ScriptBlock {
         $state = Get-PodeState -Name 'amb'
+        if ($state.Config.dns_enabled -and ([DateTime]::UtcNow - $state.DnsHeartbeat).TotalSeconds -gt 20) {
+            $state.DnsHeartbeat = [DateTime]::UtcNow
+            $null = Invoke-PodeTask -Name 'dns'
+        }
         if (([DateTime]::UtcNow - $state.Heartbeat).TotalSeconds -gt 60) {
             $state.Heartbeat = [DateTime]::UtcNow
             $null = Invoke-PodeTask -Name 'worker'

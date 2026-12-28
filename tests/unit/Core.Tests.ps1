@@ -5,7 +5,7 @@ BeforeDiscovery {
 }
 BeforeAll {
     $modules = "$PSScriptRoot/../../ambientika_server/app/modules"
-    foreach ($m in 'Protocol', 'Mqtt', 'Core') { Import-Module "$modules/Ambientika$m.psm1" -Force -Global }
+    foreach ($m in 'Protocol', 'Mqtt', 'Dns', 'Core') { Import-Module "$modules/Ambientika$m.psm1" -Force -Global }
     Add-Type -TypeDefinition @'
 public class FakeResponse {
     public System.Collections.Generic.List<byte[]> Sent = new System.Collections.Generic.List<byte[]>();

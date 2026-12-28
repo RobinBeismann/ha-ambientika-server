@@ -5,7 +5,7 @@
 #>
 Set-StrictMode -Version 3.0
 
-$script:Version = '0.1.0'
+$script:Version = '0.2.0'
 # Settings that the official app offers in each mode; all other modes take none.
 $script:ModeSettings = @{
     smart             = @('light_sensor_level')
@@ -31,6 +31,7 @@ function New-AmbState {
         silent_commands = $true; devices = @(); stale_timeout = 100; command_delay_ms = 300
         weather_temperature_entity = ''; weather_humidity_entity = ''
         enable_raw_commands = $false; log_level = 'info'
+        dns_enabled = $false; dns_redirect_ip = ''; dns_upstream = ''; dns_name = 'app.ambientika.eu'; dns_port = 53
         data_path = '/data'; supervisor_token = ''; supervisor_url = 'http://supervisor'
     }
     foreach ($key in @($Config.Keys)) { if ($null -ne $Config[$key]) { $defaults[$key] = $Config[$key] } }
@@ -44,6 +45,9 @@ function New-AmbState {
             Weather     = $null
             MqttStatus  = 'not connected'
             MqttOnline  = $false
+            DnsStatus   = 'off'
+            DnsClients  = [System.Collections.Concurrent.ConcurrentDictionary[string, datetime]]::new()
+            DnsHeartbeat = [DateTime]::MinValue
             Heartbeat   = [DateTime]::MinValue
             Started     = [DateTime]::UtcNow
         })
@@ -71,8 +75,8 @@ function Import-AmbConfig {
         $key = $name.Substring(11).ToLowerInvariant()
         $value = [string]$Environment[$name]
         $config[$key] = switch -Regex ($key) {
-            '^(silent_commands|enable_raw_commands)$' { $value -in 'true', '1', 'yes' }
-            '^(mqtt_port|stale_timeout|command_delay_ms)$' { [int]$value }
+            '^(silent_commands|enable_raw_commands|dns_enabled)$' { $value -in 'true', '1', 'yes' }
+            '^(mqtt_port|stale_timeout|command_delay_ms|dns_port)$' { [int]$value }
             '^devices$' { , @($value | ConvertFrom-Json -AsHashtable) }
             default { $value }
         }
@@ -712,6 +716,36 @@ function Invoke-AmbWorker {
     }
 }
 
+function Invoke-AmbDns {
+    <# Run the DNS server until it fails or StopWhen is true. The caller starts it again. #>
+    param([Parameter(Mandatory)][hashtable]$State, [scriptblock]$StopWhen = { $false })
+    $c = $State.Config
+    $onRedirect = {
+        param($client)
+        # One line per client and hour shows whether a unit uses this server.
+        $last = [DateTime]::MinValue
+        $null = $State.DnsClients.TryGetValue($client, [ref]$last)
+        if (([DateTime]::UtcNow - $last).TotalHours -lt 1) { return }
+        if ($State.DnsClients.Count -gt 500) { $State.DnsClients.Clear() }
+        $State.DnsClients[$client] = [DateTime]::UtcNow
+        Write-AmbLog $State "DNS: $($c.dns_name) redirected for $client"
+    }
+    try {
+        if (-not $c.dns_redirect_ip) { throw 'option dns_redirect_ip is missing' }
+        if (-not $c.dns_upstream) { throw 'option dns_upstream is missing' }
+        Start-DnsServer -Port $c.dns_port -Name $c.dns_name -Address $c.dns_redirect_ip -Upstream $c.dns_upstream -StopWhen $StopWhen `
+            -OnRedirect $onRedirect -OnTick { $State.DnsHeartbeat = [DateTime]::UtcNow } -OnReady {
+            $State.DnsStatus = "$($c.dns_name) -> $($c.dns_redirect_ip), everything else -> $($c.dns_upstream)"
+            Write-AmbLog $State "DNS server: $($State.DnsStatus)"
+        }
+    }
+    catch {
+        $text = "not running: $($_.Exception.GetBaseException().Message)"
+        if ($State.DnsStatus -ne $text) { Write-AmbLog $State "DNS server $text" warning }
+        $State.DnsStatus = $text
+    }
+}
+
 function Get-AmbOverview {
     <# Everything the web page shows. #>
     param([Parameter(Mandatory)][hashtable]$State)
@@ -719,6 +753,7 @@ function Get-AmbOverview {
         version      = $script:Version
         language     = $State.Config.language
         mqtt         = $State.MqttStatus
+        dns          = $State.DnsStatus
         raw_commands = [bool]$State.Config.enable_raw_commands
         flags        = @(Get-AmbCommandFlag)
         modes        = @(Get-AmbOption operating_mode)

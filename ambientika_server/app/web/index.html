@@ -36,7 +36,7 @@ const row=el('div',{className:'row'});for(const f of o.flags)row.append(el('butt
 a.append(el('details',{open:openTests.has(d.serial),ontoggle:e=>openTests[e.target.open?'add':'delete'](d.serial)},el('summary',{textContent:t.test}),el('p',{className:'dim',textContent:t.testHelp}),row));
 if(s.filter_status!=='good')a.append(el('div',{className:'row'},el('button',{textContent:t.reset,onclick:()=>post(d.serial,'filter-reset')})));return a}
 const openTests=new Set();
-async function load(){try{const o=await(await fetch('api/state')).json();t=T[o.language]||T.en;document.documentElement.lang=o.language;$('mqtt').textContent=`MQTT: ${o.mqtt} · v${o.version}`;$('logTitle').textContent=t.log;$('log').textContent=o.log.join('\n');
+async function load(){try{const o=await(await fetch('api/state')).json();t=T[o.language]||T.en;document.documentElement.lang=o.language;$('mqtt').textContent=`MQTT: ${o.mqtt} · DNS: ${o.dns} · v${o.version}`;$('logTitle').textContent=t.log;$('log').textContent=o.log.join('\n');
 const now=JSON.stringify([o.devices.map(d=>({...d,last_seen:0})),o.language]);if(now!==last&&document.activeElement?.tagName!=='SELECT'){last=now;$('units').replaceChildren(...(o.devices.length?o.devices.map(d=>card(d,o)):[el('p',{className:'dim',textContent:t.none})]))}}catch{$('mqtt').textContent=t.lost}}
 load();setInterval(load,3000);
 </script></body></html>

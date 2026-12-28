@@ -63,14 +63,14 @@ class Broker:
 
 class App:
     def __init__(self, path, broker, **options):
-        self.unit_port, self.web_port = free_port(), free_port()
+        self.unit_port, self.web_port, self.dns_port = free_port(), free_port(), free_port()
         self.url = f"http://127.0.0.1:{self.web_port}"
         self.log = path / "app.log"
         self.process = None
         self.env = {
             "AMBIENTIKA_MQTT_HOST": "127.0.0.1", "AMBIENTIKA_MQTT_PORT": str(broker.port),
             "AMBIENTIKA_DATA_PATH": str(path), "AMBIENTIKA_LOG_LEVEL": "debug",
-            "DEVICE_PORT": str(self.unit_port), "WEB_PORT": str(self.web_port),
+            "DEVICE_PORT": str(self.unit_port), "WEB_PORT": str(self.web_port), "DNS_PORT": str(self.dns_port),
         } | {f"AMBIENTIKA_{k.upper()}": str(v) for k, v in options.items()}
         self.path = path
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0
+
+- Optional DNS server: redirects app.ambientika.eu to a configurable address and forwards all other queries to a configurable DNS server.
+
 ## 0.1.0
 
 First version: local control server for Ambientika Smart units with MQTT discovery, web page and beep test.

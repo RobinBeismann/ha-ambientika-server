@@ -32,5 +32,16 @@ configuration:
   enable_raw_commands:
     name: "Rohbefehle erlauben"
     description: "Erlaubt beliebige Frames über die API. Nur für Experimente."
+  dns_enabled:
+    name: "DNS-Server"
+    description: "Leitet app.ambientika.eu auf diesen Server um. Zusätzlich unter „Netzwerk“ für 53/udp und 53/tcp den Port 53 eintragen."
+  dns_redirect_ip:
+    name: "DNS: Umleitung auf"
+    description: "IP-Adresse von Home Assistant, mit der sich die Lüfter verbinden sollen."
+  dns_upstream:
+    name: "DNS: Weiterleitung an"
+    description: "IP-Adresse des DNS-Servers für alle anderen Anfragen, z. B. die des Routers."
 network:
   11000/tcp: Verbindungen der Lüfter (nicht ändern)
+  53/udp: DNS-Server, zum Verwenden 53 eintragen
+  53/tcp: DNS-Server, zum Verwenden 53 eintragen

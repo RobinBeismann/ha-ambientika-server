@@ -1,5 +1,5 @@
 name: Ambientika Server
-version: "0.1.0"
+version: "0.2.0"
 slug: ambientika_server
 description: Local control server for Südwind Ambientika Smart ventilation units
 url: https://github.com/RobinBeismann/ha-ambientika-server
@@ -16,13 +16,18 @@ services:
   - mqtt:want
 ports:
   11000/tcp: 11000
+  53/udp: null
+  53/tcp: null
 ports_description:
   11000/tcp: Connections of the ventilation units (do not change)
+  53/udp: DNS server, enter 53 to use it
+  53/tcp: DNS server, enter 53 to use it
 watchdog: http://[HOST]:[PORT:8099]/health
 options:
   language: de
   silent_commands: true
   devices: []
+  dns_enabled: false
   log_level: info
   enable_raw_commands: false
 schema:
@@ -31,6 +36,9 @@ schema:
   devices:
     - serial: match(^([0-9A-Fa-f]{2}[:-]?){5}[0-9A-Fa-f]{2}$)
       name: str
+  dns_enabled: bool
+  dns_redirect_ip: match(^([0-9]{1,3}\.){3}[0-9]{1,3}$)?
+  dns_upstream: match(^([0-9]{1,3}\.){3}[0-9]{1,3}(:[0-9]+)?$)?
   weather_temperature_entity: str?
   weather_humidity_entity: str?
   mqtt_host: str?
