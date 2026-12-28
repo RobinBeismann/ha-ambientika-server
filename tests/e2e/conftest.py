@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -82,14 +83,15 @@ class App:
             args += ["--name", f"amb{self.web_port}", APP_IMAGE]
         else:
             args = ["pwsh", "-NoProfile", "-File", str(ROOT / "ambientika_server/app/server.ps1")]
-        self.process = subprocess.Popen(args, env=os.environ | self.env, stdout=self.log.open("a"), stderr=subprocess.STDOUT)
+        self.process = subprocess.Popen(args, env=os.environ | self.env, stdout=self.log.open("a"), stderr=subprocess.STDOUT, start_new_session=True)
         wait_for(lambda: requests.get(f"{self.url}/health", timeout=2).status_code == 200, 90, f"app start, see {self.log}")
 
     def stop(self):
         if APP_IMAGE:
             subprocess.run(["docker", "stop", "-t", "5", f"amb{self.web_port}"], stdout=subprocess.DEVNULL, check=False)
         else:
-            self.process.terminate()
+            # Like stopping a container: also ends dnsmasq.
+            os.killpg(self.process.pid, signal.SIGTERM)
         try:
             self.process.wait(20)
         except subprocess.TimeoutExpired:

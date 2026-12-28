@@ -5,7 +5,7 @@ BeforeDiscovery {
 }
 BeforeAll {
     $modules = "$PSScriptRoot/../../ambientika_server/app/modules"
-    foreach ($m in 'Protocol', 'Mqtt', 'Dns', 'Core') { Import-Module "$modules/Ambientika$m.psm1" -Force -Global }
+    foreach ($m in 'Protocol', 'Mqtt', 'Core') { Import-Module "$modules/Ambientika$m.psm1" -Force -Global }
     Add-Type -TypeDefinition @'
 public class FakeResponse {
     public System.Collections.Generic.List<byte[]> Sent = new System.Collections.Generic.List<byte[]>();
@@ -311,4 +311,22 @@ Describe 'Configuration' {
         Update-AmbWeather $s
         $s.Weather | Should -BeNullOrEmpty
     }
+}
+
+Describe 'DNS server' {
+    It 'builds the command line of dnsmasq' {
+        $a = Get-AmbDnsArgument (New-AmbState @{ dns_redirect_ip = '192.168.1.10'; dns_upstream = '192.168.1.1:5353' }).Config
+        $a | Should -Contain '--address=/app.ambientika.eu/192.168.1.10'
+        $a | Should -Contain '--local=/app.ambientika.eu/'
+        $a | Should -Contain '--server=192.168.1.1#5353'
+        $a | Should -Contain '--port=53'
+        $a | Should -Not -Contain '--log-queries'
+    }
+    It 'reports a missing option instead of starting' {
+        $s = NewState @{ dns_enabled = $true; dns_redirect_ip = '192.168.1.10' }
+        Update-AmbDns $s
+        $s.DnsStatus | Should -Match 'dns_upstream is missing'
+        $s.DnsProcess | Should -BeNullOrEmpty
+    }
+    It 'does nothing when switched off' { $s = NewState; Update-AmbDns $s; $s.DnsStatus | Should -Be 'off' }
 }

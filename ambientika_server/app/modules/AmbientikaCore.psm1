@@ -5,7 +5,7 @@
 #>
 Set-StrictMode -Version 3.0
 
-$script:Version = '0.2.0'
+$script:Version = '0.3.0'
 # Settings that the official app offers in each mode; all other modes take none.
 $script:ModeSettings = @{
     smart             = @('light_sensor_level')
@@ -46,8 +46,8 @@ function New-AmbState {
             MqttStatus  = 'not connected'
             MqttOnline  = $false
             DnsStatus   = 'off'
-            DnsClients  = [System.Collections.Concurrent.ConcurrentDictionary[string, datetime]]::new()
-            DnsHeartbeat = [DateTime]::MinValue
+            DnsProcess  = $null
+            DnsRetry    = [DateTime]::MinValue
             Heartbeat   = [DateTime]::MinValue
             Started     = [DateTime]::UtcNow
         })
@@ -716,33 +716,48 @@ function Invoke-AmbWorker {
     }
 }
 
-function Invoke-AmbDns {
-    <# Run the DNS server until it fails or StopWhen is true. The caller starts it again. #>
-    param([Parameter(Mandatory)][hashtable]$State, [scriptblock]$StopWhen = { $false })
+function Get-AmbDnsArgument {
+    <# Command line of dnsmasq: one redirected name, everything else goes to one DNS server. #>
+    param([Parameter(Mandatory)][hashtable]$Config)
+    foreach ($name in 'dns_redirect_ip', 'dns_upstream') { if (-not $Config[$name]) { throw "option $name is missing" } }
+    '--keep-in-foreground', '--conf-file=/dev/null', '--no-resolv', '--no-hosts', '--user=root', '--pid-file=', '--log-facility=-'
+    "--port=$($Config.dns_port)"
+    "--server=$($Config.dns_upstream -replace ':', '#')"
+    "--address=/$($Config.dns_name)/$($Config.dns_redirect_ip)"
+    # Other record types of this name (IPv6) must not reveal the real server.
+    "--local=/$($Config.dns_name)/"
+    if ($Config.log_level -eq 'debug') { '--log-queries' }
+}
+
+function Update-AmbDns {
+    <# Keep dnsmasq running; called regularly. Its messages go straight to the log of the app. #>
+    param([Parameter(Mandatory)][hashtable]$State)
     $c = $State.Config
-    $onRedirect = {
-        param($client)
-        # One line per client and hour shows whether a unit uses this server.
-        $last = [DateTime]::MinValue
-        $null = $State.DnsClients.TryGetValue($client, [ref]$last)
-        if (([DateTime]::UtcNow - $last).TotalHours -lt 1) { return }
-        if ($State.DnsClients.Count -gt 500) { $State.DnsClients.Clear() }
-        $State.DnsClients[$client] = [DateTime]::UtcNow
-        Write-AmbLog $State "DNS: $($c.dns_name) redirected for $client"
-    }
-    try {
-        if (-not $c.dns_redirect_ip) { throw 'option dns_redirect_ip is missing' }
-        if (-not $c.dns_upstream) { throw 'option dns_upstream is missing' }
-        Start-DnsServer -Port $c.dns_port -Name $c.dns_name -Address $c.dns_redirect_ip -Upstream $c.dns_upstream -StopWhen $StopWhen `
-            -OnRedirect $onRedirect -OnTick { $State.DnsHeartbeat = [DateTime]::UtcNow } -OnReady {
+    if (-not $c.dns_enabled) { return }
+    if ($State.DnsProcess -and -not $State.DnsProcess.HasExited) {
+        if ($State.DnsStatus -like 'starting*') {
             $State.DnsStatus = "$($c.dns_name) -> $($c.dns_redirect_ip), everything else -> $($c.dns_upstream)"
             Write-AmbLog $State "DNS server: $($State.DnsStatus)"
         }
+        return
+    }
+    if ($State.DnsProcess) {
+        Write-AmbLog $State "dnsmasq ended with code $($State.DnsProcess.ExitCode), next attempt in 30 s" warning
+        $State.DnsProcess = $null
+        $State.DnsStatus = 'not running, see log'
+        $State.DnsRetry = [DateTime]::UtcNow.AddSeconds(30)
+    }
+    if ([DateTime]::UtcNow -lt $State.DnsRetry) { return }
+    try {
+        $start = [System.Diagnostics.ProcessStartInfo]::new('dnsmasq')
+        foreach ($argument in Get-AmbDnsArgument $c) { $start.ArgumentList.Add($argument) }
+        $State.DnsProcess = [System.Diagnostics.Process]::Start($start)
+        $State.DnsStatus = 'starting'
     }
     catch {
-        $text = "not running: $($_.Exception.GetBaseException().Message)"
-        if ($State.DnsStatus -ne $text) { Write-AmbLog $State "DNS server $text" warning }
-        $State.DnsStatus = $text
+        $State.DnsStatus = "not running: $($_.Exception.GetBaseException().Message)"
+        $State.DnsRetry = [DateTime]::UtcNow.AddSeconds(30)
+        Write-AmbLog $State "DNS server $($State.DnsStatus)" warning
     }
 }
 

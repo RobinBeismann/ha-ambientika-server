@@ -10,16 +10,10 @@ services:
       AMBIENTIKA_MQTT_USERNAME: ""
       AMBIENTIKA_MQTT_PASSWORD: ""
       # AMBIENTIKA_DEVICES: '[{"serial":"001122334455","name":"Schlafzimmer"}]'
-      # Optional DNS server; also enable the two ports below.
-      # AMBIENTIKA_DNS_ENABLED: "true"
-      # AMBIENTIKA_DNS_REDIRECT_IP: 192.168.1.10
-      # AMBIENTIKA_DNS_UPSTREAM: 192.168.1.1
     volumes:
       - ./ambientika_server/app:/app:ro
       - ./data:/data
     ports:
       - "11000:11000"
-      # - "53:53/udp"
-      # - "53:53/tcp"
       # The web page has no login, therefore it is only reachable from this computer.
       - "127.0.0.1:8099:8099"

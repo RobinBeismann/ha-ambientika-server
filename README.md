@@ -19,7 +19,7 @@ Lüfter ──TCP 11000──▶ Ambientika Server ──MQTT──▶ Home Assi
 
 Voraussetzungen: Home Assistant OS auf x86-64, ein MQTT-Broker (z. B. die App Mosquitto) und Lüfter, die bereits mit der Südwind-App eingerichtet sind.
 
-Die DNS-Umleitung kann der Router übernehmen oder der eingebaute DNS-Server. Alle Schritte stehen in der [Dokumentation](ambientika_server/DOCS.md). Ohne Home Assistant OS läuft der Server auch mit der [docker-compose.yml](docker-compose.yml) direkt auf dem offiziellen Pode-Image.
+Die DNS-Umleitung kann der Router übernehmen oder das eingebaute dnsmasq. Alle Schritte stehen in der [Dokumentation](ambientika_server/DOCS.md). Ohne Home Assistant OS läuft der Server auch mit der [docker-compose.yml](docker-compose.yml) direkt auf dem offiziellen Pode-Image.
 
 ## Tests
 
