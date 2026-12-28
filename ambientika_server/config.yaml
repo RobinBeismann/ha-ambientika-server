@@ -1,0 +1,41 @@
+name: Ambientika Server
+version: "0.1.0"
+slug: ambientika_server
+description: Local control server for Südwind Ambientika Smart ventilation units
+url: https://github.com/RobinBeismann/ha-ambientika-server
+arch:
+  - amd64
+startup: services
+boot: auto
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:fan
+panel_title: Ambientika
+homeassistant_api: true
+services:
+  - mqtt:want
+ports:
+  11000/tcp: 11000
+ports_description:
+  11000/tcp: Connections of the ventilation units (do not change)
+watchdog: http://[HOST]:[PORT:8099]/health
+options:
+  language: de
+  silent_commands: true
+  devices: []
+  log_level: info
+  enable_raw_commands: false
+schema:
+  language: list(de|en)
+  silent_commands: bool
+  devices:
+    - serial: match(^([0-9A-Fa-f]{2}[:-]?){5}[0-9A-Fa-f]{2}$)
+      name: str
+  weather_temperature_entity: str?
+  weather_humidity_entity: str?
+  mqtt_host: str?
+  mqtt_port: port?
+  mqtt_username: str?
+  mqtt_password: password?
+  log_level: list(debug|info|warning|error)
+  enable_raw_commands: bool

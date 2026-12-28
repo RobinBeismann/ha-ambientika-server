@@ -1,0 +1,19 @@
+# Without Home Assistant OS: runs directly on the official Pode image, nothing to build.
+services:
+  ambientika:
+    image: badgerati/pode:latest
+    init: true
+    restart: unless-stopped
+    command: ["pwsh", "-NoProfile", "-File", "/app/server.ps1"]
+    environment:
+      AMBIENTIKA_MQTT_HOST: 192.168.1.10
+      AMBIENTIKA_MQTT_USERNAME: ""
+      AMBIENTIKA_MQTT_PASSWORD: ""
+      # AMBIENTIKA_DEVICES: '[{"serial":"001122334455","name":"Schlafzimmer"}]'
+    volumes:
+      - ./ambientika_server/app:/app:ro
+      - ./data:/data
+    ports:
+      - "11000:11000"
+      # The web page has no login, therefore it is only reachable from this computer.
+      - "127.0.0.1:8099:8099"

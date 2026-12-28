@@ -1,0 +1,36 @@
+configuration:
+  language:
+    name: "Sprache"
+    description: "Sprache der Entitätsnamen und der Webseite."
+  silent_commands:
+    name: "Leise Befehle"
+    description: "Befehle als Zeitplan-Aktion kennzeichnen (Geräte mit 22-Byte-Status). Pro Gerät über die Entität „Befehlskennung“ änderbar."
+  devices:
+    name: "Geräte"
+    description: "Namen für einzelne Geräte (Seriennummer = MAC-Adresse)."
+  weather_temperature_entity:
+    name: "Außentemperatur"
+    description: "Entität mit der Außentemperatur für den Smart-Modus, z. B. sensor.aussen_temperatur."
+  weather_humidity_entity:
+    name: "Außenfeuchte"
+    description: "Entität mit der relativen Außenfeuchte in %."
+  mqtt_host:
+    name: "MQTT-Server"
+    description: "Leer lassen, um den Broker von Home Assistant zu verwenden."
+  mqtt_port:
+    name: "MQTT-Port"
+    description: "Nur mit eigenem MQTT-Server."
+  mqtt_username:
+    name: "MQTT-Benutzer"
+    description: "Nur mit eigenem MQTT-Server."
+  mqtt_password:
+    name: "MQTT-Passwort"
+    description: "Nur mit eigenem MQTT-Server."
+  log_level:
+    name: "Protokollstufe"
+    description: "Mit debug werden alle Frames ausgegeben."
+  enable_raw_commands:
+    name: "Rohbefehle erlauben"
+    description: "Erlaubt beliebige Frames über die API. Nur für Experimente."
+network:
+  11000/tcp: Verbindungen der Lüfter (nicht ändern)

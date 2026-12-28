@@ -1,0 +1,34 @@
+BeforeAll {
+    $root = Resolve-Path "$PSScriptRoot/../.."
+    $app = "$root/ambientika_server"
+    $config = Get-Content "$app/config.yaml" -Raw
+    $version = [regex]::Match($config, '(?m)^version: "(.+)"').Groups[1].Value
+}
+Describe 'App files' {
+    It 'has all required keys' { foreach ($k in 'name', 'version', 'slug', 'description', 'arch') { $config | Should -Match "(?m)^${k}:" } }
+    It 'uses one version everywhere' {
+        Get-Content "$app/Dockerfile" -Raw | Should -Match ([regex]::Escape("io.hass.version=`"$version`""))
+        Get-Content "$app/app/modules/AmbientikaCore.psm1" -Raw | Should -Match ([regex]::Escape("`$script:Version = '$version'"))
+        Get-Content "$app/CHANGELOG.md" -Raw | Should -Match ([regex]::Escape("## $version"))
+    }
+    It 'is based on the official Pode image' { Get-Content "$app/Dockerfile" -Raw | Should -Match '(?m)^ARG PODE_IMAGE=badgerati/pode:' }
+    It 'keeps unit connections open longer than their 30 s interval' {
+        (Import-PowerShellDataFile "$app/app/server.psd1").Server.Request.Timeout | Should -BeGreaterThan 90
+    }
+    It 'translates every option' {
+        $names = [regex]::Matches(($config -split '(?m)^schema:')[1], '(?m)^  ([a-z_]+):') | ForEach-Object { $_.Groups[1].Value }
+        $names.Count | Should -BeGreaterThan 8
+        foreach ($lang in 'de', 'en') {
+            $text = Get-Content "$app/translations/$lang.yaml" -Raw
+            foreach ($n in $names) { $text | Should -Match "(?m)^  ${n}:" }
+        }
+    }
+    It 'has valid PowerShell in <_>' -ForEach (Get-ChildItem "$PSScriptRoot/../../ambientika_server/app" -Recurse -Include *.ps1, *.psm1, *.psd1).FullName {
+        $errors = $null
+        $null = [System.Management.Automation.Language.Parser]::ParseFile($_, [ref]$null, [ref]$errors)
+        $errors.Count | Should -Be 0
+    }
+    It 'uses only relative addresses in the web page (ingress)' {
+        Get-Content "$app/app/web/index.html" -Raw | Should -Not -Match "(fetch\(['""``]/|(src|href)=['""]/|https?://)"
+    }
+}

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ambientika Server</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f4f6f7,#111719);--card:light-dark(#fff,#1b2327);--text:light-dark(#1c2529,#e4eaec);--dim:light-dark(#5b6a71,#98a8af);--line:light-dark(#d9e0e3,#2d383d);--accent:light-dark(#0b6e78,#54c1cb);--bad:light-dark(#b3372c,#f0887c)}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 system-ui,sans-serif}
+main{max-width:1100px;margin:auto;padding:20px 16px 48px}header{display:flex;flex-wrap:wrap;gap:4px 16px;align-items:baseline;margin-bottom:16px}
+h1{font-size:1.35rem;margin:0}h2{font-size:1.05rem;margin:0}.dim{color:var(--dim);font-size:.875rem}.bad{color:var(--bad)}
+#units{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:14px}
+article{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
+dl{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;margin:10px 0;font-size:.9rem}dt{color:var(--dim)}dd{margin:0}
+label{display:grid;gap:3px;font-size:.875rem;color:var(--dim);margin-top:10px}
+select,button{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:8px 10px;min-height:40px}
+button{cursor:pointer}button:hover{border-color:var(--accent)}:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}details{margin-top:12px}summary{cursor:pointer;color:var(--accent);padding:4px 0}
+pre{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;overflow:auto;max-height:340px;font-size:.8rem}
+#msg{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);background:var(--text);color:var(--bg);border-radius:8px;padding:9px 14px;max-width:90vw}#msg:empty{display:none}
+</style></head><body><main>
+<header><h1>Ambientika Server</h1><span id="mqtt" class="dim"></span></header>
+<section id="units"></section>
+<details><summary id="logTitle"></summary><pre id="log"></pre></details>
+<div id="msg" role="status"></div></main>
+<script>
+const T={de:{none:'Noch kein Lüfter verbunden. Leite app.ambientika.eu per DNS auf diesen Server um und schalte den Lüfter kurz stromlos.',mode:'Betriebsart',flag:'Befehlskennung',active:'aktiv',log:'Protokoll',offline:'nicht verbunden',online:'verbunden',slave:'folgt seinem Master',temp:'Temperatur',hum:'Luftfeuchtigkeit',filter:'Filter',fw:'Firmware',test:'Piep-Test',testHelp:'Sendet den aktuellen Zustand erneut, jeweils mit einer anderen Kennung. Wähle danach oben die Kennung, bei der es still bleibt.',reset:'Filterstatus zurücksetzen',sent:'Gesendet',lost:'Server nicht erreichbar'},
+en:{none:'No unit connected yet. Redirect app.ambientika.eu to this server in your DNS and switch the unit off and on.',mode:'Operating mode',flag:'Command flag',active:'active',log:'Log',offline:'not connected',online:'connected',slave:'follows its master',temp:'Temperature',hum:'Humidity',filter:'Filter',fw:'Firmware',test:'Beep test',testHelp:'Sends the current state again, each time with another flag. Then select the flag above that stays silent.',reset:'Reset filter status',sent:'Sent',lost:'Server not reachable'}};
+let t=T.de,last='';const $=id=>document.getElementById(id);
+const el=(n,p={},...c)=>{const e=Object.assign(document.createElement(n),p);e.append(...c);return e};
+let timer;const say=m=>{$('msg').textContent=m;clearTimeout(timer);timer=setTimeout(()=>$('msg').textContent='',4000)};
+async function post(serial,action,data={}){try{const r=await fetch(`api/devices/${serial}/${action}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const j=await r.json();say(j.error||t.sent)}catch{say(t.lost)}last='';setTimeout(load,1200)}
+const pick=(label,options,value,change)=>{const s=el('select');for(const o of options)s.append(el('option',{value:o,textContent:o,selected:o===value}));s.onchange=()=>change(s.value);return el('label',{},label,s)};
+function card(d,o){const s=d.state,a=el('article',{},el('h2',{textContent:d.name}),el('div',{className:d.online?'dim':'bad',textContent:`${d.serial} · ${d.online?t.online:t.offline}`}));if(!s)return a;
+const dl=el('dl');for(const [k,v] of [[t.mode,s.operating_mode],[t.temp,`${s.temperature} °C`],[t.hum,`${s.humidity} %`],[t.filter,s.filter_status],[t.fw,s.radio_firmware||'–']])dl.append(el('dt',{textContent:k}),el('dd',{textContent:v}));a.append(dl);
+if(!d.master){a.append(el('p',{className:'dim',textContent:t.slave}));return a}if(!d.online)return a;
+a.append(pick(t.mode,o.modes,s.operating_mode,v=>post(d.serial,'command',{operating_mode:v})),pick(`${t.flag} (${t.active}: ${d.active_flag})`,['auto',...o.flags],s.command_flag,v=>post(d.serial,'flag',{flag:v})));
+const row=el('div',{className:'row'});for(const f of o.flags)row.append(el('button',{textContent:f,onclick:()=>post(d.serial,'test',{flag:f})}));
+a.append(el('details',{open:openTests.has(d.serial),ontoggle:e=>openTests[e.target.open?'add':'delete'](d.serial)},el('summary',{textContent:t.test}),el('p',{className:'dim',textContent:t.testHelp}),row));
+if(s.filter_status!=='good')a.append(el('div',{className:'row'},el('button',{textContent:t.reset,onclick:()=>post(d.serial,'filter-reset')})));return a}
+const openTests=new Set();
+async function load(){try{const o=await(await fetch('api/state')).json();t=T[o.language]||T.en;document.documentElement.lang=o.language;$('mqtt').textContent=`MQTT: ${o.mqtt} · v${o.version}`;$('logTitle').textContent=t.log;$('log').textContent=o.log.join('\n');
+const now=JSON.stringify([o.devices.map(d=>({...d,last_seen:0})),o.language]);if(now!==last&&document.activeElement?.tagName!=='SELECT'){last=now;$('units').replaceChildren(...(o.devices.length?o.devices.map(d=>card(d,o)):[el('p',{className:'dim',textContent:t.none})]))}}catch{$('mqtt').textContent=t.lost}}
+load();setInterval(load,3000);
+</script></body></html>

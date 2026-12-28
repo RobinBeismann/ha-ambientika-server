@@ -1,0 +1,21 @@
+{
+  "comment": "Frames published by other projects. MAC addresses are the placeholders used there.",
+  "frames": [
+    {"name": "firmware 1.1.14", "source": "ambientika-eu/ambientika-local-app issue 16", "direction": "in", "hex": "0320001122334455 01010e 01010e 02040200", "expect": {"radio": "1.1.14", "micro": "1.1.14", "radio_at": "2.4.2.0"}},
+    {"name": "ping 1.1.14", "source": "ambientika-eu/ambientika-local-app issue 16", "direction": "in", "hex": "0420001122334455", "expect": {}},
+    {"name": "status 1.1.14 heat recovery low", "source": "ambientika-eu/ambientika-local-app issue 16", "direction": "in", "hex": "0120001122334455 020001163000000000000202d001", "expect": {"operating_mode": "heat_recovery", "fan_speed": "low", "humidity_level": "normal", "temperature": 22, "humidity": 48, "air_quality": null, "filter_status": "good", "device_role": "master", "last_operating_mode": "heat_recovery", "light_sensor_level": "low", "signal_strength": -48, "schedule_state": "off"}},
+    {"name": "status 1.1.14 heat recovery medium", "source": "ambientika-eu/ambientika-local-app issue 16", "direction": "in", "hex": "0120001122334455 020101163000000000000202d001", "expect": {"operating_mode": "heat_recovery", "fan_speed": "medium"}},
+    {"name": "status 1.1.14 off", "source": "ambientika-eu/ambientika-local-app issue 16", "direction": "in", "hex": "0120001122334455 0b0101162f00000000000202d101", "expect": {"operating_mode": "off", "humidity": 47, "signal_strength": -47}},
+    {"name": "status 1.1.14 auto", "source": "ambientika-eu/ambientika-local-app issue 16", "direction": "in", "hex": "0120001122334455 010101163000000000000202d201", "expect": {"operating_mode": "auto", "signal_strength": -46}},
+    {"name": "firmware 0.0.28", "source": "sragas/ambientika-local-control protocol", "direction": "in", "hex": "0300abcdefabcdef 00001c 000116 02010000", "expect": {"radio": "0.0.28", "micro": "0.1.22", "radio_at": "2.1.0.0"}},
+    {"name": "status 21 bytes", "source": "sragas/ambientika-local-control protocol", "direction": "in", "hex": "0100abcdefabcdef 01020114370201000000 0103c3", "expect": {"operating_mode": "auto", "fan_speed": "high", "temperature": 20, "humidity": 55, "air_quality": "good", "humidity_alarm": true, "last_operating_mode": "auto", "light_sensor_level": "medium", "signal_strength": -61, "schedule_state": null}},
+    {"name": "status 19 bytes, firmware 0.0.11", "source": "alexlenk/ambientika-local-control-ha-addon tests", "direction": "in", "hex": "0100aabbccddeeff 0301011b35000000010003", "expect": {"operating_mode": "night", "temperature": 27, "humidity": 53, "night": true, "last_operating_mode": "night", "light_sensor_level": "not_available", "signal_strength": null}},
+    {"name": "status 22 bytes with old header, not configured", "source": "alexlenk/ambientika-local-control-ha-addon tests", "direction": "in", "hex": "0100aabbccddeeff 010101182700000000ff0102bd01", "expect": {"operating_mode": "auto", "device_role": "not_configured", "signal_strength": -67, "schedule_state": "off"}}
+  ],
+  "commands": [
+    {"name": "cloud: heat recovery medium", "source": "ambientika-eu/ambientika-local-app issue 16", "hex": "0220001122334455 010201010201", "serial": "001122334455", "header": 32, "mode": "heat_recovery", "speed": "medium", "humidity": "normal", "light": "low", "flag": "schedule_off"},
+    {"name": "cloud: off", "source": "ambientika-eu/ambientika-local-app issue 16", "hex": "0220001122334455 010b01010201", "serial": "001122334455", "header": 32, "mode": "off", "speed": "medium", "humidity": "normal", "light": "low", "flag": "schedule_off"},
+    {"name": "cloud: auto", "source": "ambientika-eu/ambientika-local-app issue 16", "hex": "0220001122334455 010101010201", "serial": "001122334455", "header": 32, "mode": "auto", "speed": "medium", "humidity": "normal", "light": "low", "flag": "schedule_off"},
+    {"name": "13 bytes", "source": "sragas/ambientika-local-control protocol", "hex": "0200abcdefabcdef 0101010102", "serial": "ABCDEFABCDEF", "header": 0, "mode": "auto", "speed": "medium", "humidity": "normal", "light": "low", "flag": "none"}
+  ]
+}

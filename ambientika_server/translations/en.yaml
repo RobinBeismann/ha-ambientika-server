@@ -1,0 +1,36 @@
+configuration:
+  language:
+    name: "Language"
+    description: "Language of the entity names and the web page."
+  silent_commands:
+    name: "Silent commands"
+    description: "Mark commands as schedule actions (units with a 22 byte status). Can be changed per unit with the entity \"Command flag\"."
+  devices:
+    name: "Units"
+    description: "Names of units (serial number = MAC address)."
+  weather_temperature_entity:
+    name: "Outdoor temperature"
+    description: "Entity with the outdoor temperature for the Smart mode."
+  weather_humidity_entity:
+    name: "Outdoor humidity"
+    description: "Entity with the relative outdoor humidity in %."
+  mqtt_host:
+    name: "MQTT server"
+    description: "Leave empty to use the broker of Home Assistant."
+  mqtt_port:
+    name: "MQTT port"
+    description: "Only with your own MQTT server."
+  mqtt_username:
+    name: "MQTT user"
+    description: "Only with your own MQTT server."
+  mqtt_password:
+    name: "MQTT password"
+    description: "Only with your own MQTT server."
+  log_level:
+    name: "Log level"
+    description: "debug shows every frame."
+  enable_raw_commands:
+    name: "Allow raw commands"
+    description: "Allows any frame through the API. For experiments only."
+network:
+  11000/tcp: Connections of the units (do not change)
