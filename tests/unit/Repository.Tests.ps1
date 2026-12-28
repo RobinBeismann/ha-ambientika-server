@@ -11,6 +11,9 @@ Describe 'App files' {
         Get-Content "$app/app/modules/AmbientikaCore.psm1" -Raw | Should -Match ([regex]::Escape("`$script:Version = '$version'"))
         Get-Content "$app/CHANGELOG.md" -Raw | Should -Match ([regex]::Escape("## $version"))
     }
+    It 'opens the ports of the units and of the DNS server' {
+        foreach ($p in '11000/tcp: 11000', '53/udp: 53', '53/tcp: 53') { $config | Should -Match "(?m)^  $p`$" }
+    }
     It 'is based on the official Pode image' { Get-Content "$app/Dockerfile" -Raw | Should -Match '(?m)^ARG PODE_IMAGE=badgerati/pode:' }
     It 'keeps unit connections open longer than their 30 s interval' {
         (Import-PowerShellDataFile "$app/app/server.psd1").Server.Request.Timeout | Should -BeGreaterThan 90

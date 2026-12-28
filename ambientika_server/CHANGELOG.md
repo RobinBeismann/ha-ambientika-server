@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- Port 53 is open by default, so the DNS server only needs its options. If another app such as AdGuard Home uses port 53, clear both ports under "Network".
+
 ## 0.3.0
 
 - The DNS server is now dnsmasq instead of own code. The options stay the same.

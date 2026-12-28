@@ -17,7 +17,7 @@ Am besten zuerst mit einem Gerät testen, etwa indem die DNS-Umleitung nur für 
 Kann der Router keine Namen umleiten, übernimmt das dnsmasq in der App. Es beantwortet nur `app.ambientika.eu` selbst und leitet alle anderen Anfragen unverändert weiter.
 
 1. In der Konfiguration **DNS-Server** einschalten, bei **Umleitung auf** die IP-Adresse von Home Assistant und bei **Weiterleitung an** den bisherigen DNS-Server (meist der Router) eintragen.
-2. Unter **Netzwerk** bei `53/udp` und `53/tcp` jeweils `53` eintragen und die App neu starten. Ist Port 53 schon belegt, z. B. durch AdGuard Home, startet die App nicht. Dann die Umleitung besser dort einrichten.
+2. Die App neu starten. Ist Port 53 schon belegt, z. B. durch AdGuard Home, startet sie nicht. Dann unter **Netzwerk** die Ports `53/udp` und `53/tcp` leeren und die Umleitung in der anderen App einrichten.
 3. Prüfen: `nslookup app.ambientika.eu <IP von Home Assistant>` muss die eingetragene Adresse liefern.
 4. Den Lüftern diesen DNS-Server geben: im DHCP-Server des Routers, möglichst nur für die Lüfter. Danach die Lüfter stromlos schalten.
 

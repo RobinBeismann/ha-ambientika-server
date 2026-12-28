@@ -34,7 +34,7 @@ configuration:
     description: "Allows any frame through the API. For experiments only."
   dns_enabled:
     name: "DNS server"
-    description: "Redirects app.ambientika.eu to this server. Also enter port 53 for 53/udp and 53/tcp under \"Network\"."
+    description: "Redirects app.ambientika.eu to this server. Needs the two following IP addresses."
   dns_redirect_ip:
     name: "DNS: redirect to"
     description: "IP address of Home Assistant that the units should connect to."
@@ -43,5 +43,5 @@ configuration:
     description: "IP address of the DNS server for all other queries, for example your router."
 network:
   11000/tcp: Connections of the units (do not change)
-  53/udp: DNS server, enter 53 to use it
-  53/tcp: DNS server, enter 53 to use it
+  53/udp: DNS server, clear if another app needs port 53
+  53/tcp: DNS server, clear if another app needs port 53
