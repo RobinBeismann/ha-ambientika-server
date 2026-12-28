@@ -41,6 +41,10 @@ jobs:
           sudo apt-get install -y -q mosquitto
           # Ubuntu's AppArmor profile for /usr/sbin/mosquitto blocks configurations in temporary folders.
           sudo cp /usr/sbin/mosquitto /usr/local/bin/mosquitto
+          # Home Assistant only starts inside a virtual environment.
+          python -m venv "$RUNNER_TEMP/venv"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+          . "$RUNNER_TEMP/venv/bin/activate"
           pip install -q -r tests/e2e/requirements.txt
           python -c "import homeassistant.const as c; print('Home Assistant', c.__version__)"
       - name: Build the app image

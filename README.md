@@ -26,7 +26,7 @@ Die weiteren Schritte einschließlich DNS-Umleitung stehen in der [Dokumentation
 | Ebene | Inhalt | Lokal starten |
 |---|---|---|
 | Unit | Protokoll, MQTT, Befehlslogik, Discovery, App-Dateien (Pester) | `pwsh tests/Invoke-UnitTests.ps1` |
-| End-to-End | Simulierte Lüfter ↔ App ↔ Mosquitto ↔ echtes Home Assistant (pytest) | `pip install -r tests/e2e/requirements.txt && pytest tests/e2e` |
+| End-to-End | Simulierte Lüfter ↔ App ↔ Mosquitto ↔ echtes Home Assistant (pytest) | In einer virtuellen Umgebung mit Python 3.14: `pip install -r tests/e2e/requirements.txt && pytest tests/e2e` |
 
 GitHub führt alles bei jeder Änderung aus. Zusätzlich wird alle sechs Stunden geprüft, ob es ein neues Image `badgerati/pode:latest` gibt; dann laufen alle Tests damit, und bei einem Fehler entsteht ein Issue. Die Testframes in `tests/fixtures` stammen aus veröffentlichten Mitschnitten anderer Projekte.
 
