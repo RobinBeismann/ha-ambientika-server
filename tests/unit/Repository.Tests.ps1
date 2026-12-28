@@ -12,9 +12,13 @@ Describe 'App files' {
         Get-Content "$app/CHANGELOG.md" -Raw | Should -Match ([regex]::Escape("## $version"))
     }
     It 'opens the ports of the units and of the DNS server' {
-        foreach ($p in '11000/tcp: 11000', '53/udp: 53', '53/tcp: 53') { $config | Should -Match "(?m)^  $p`$" }
+        foreach ($p in '11000/tcp: 11000', '53/udp: 53', '53/tcp: 53', '45000/udp: 45000', '45015/udp: 45015') { $config | Should -Match "(?m)^  $p`$" }
     }
     It 'is based on the official Pode image' { Get-Content "$app/Dockerfile" -Raw | Should -Match '(?m)^ARG PODE_IMAGE=badgerati/pode:' }
+    It 'has no Pode timer named like a property of a hashtable' {
+        # Pode reads its timers with .Values, a timer of that name would hide all others.
+        Get-Content "$app/app/server.ps1" -Raw | Should -Not -Match "-Name '(values|keys|count)'"
+    }
     It 'keeps unit connections open longer than their 30 s interval' {
         (Import-PowerShellDataFile "$app/app/server.psd1").Server.Request.Timeout | Should -BeGreaterThan 90
     }

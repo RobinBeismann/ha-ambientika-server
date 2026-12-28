@@ -152,7 +152,8 @@ def test_every_control_of_the_web_page(app, fan):
     for count, (data, codes) in enumerate(steps, 1):
         assert app.post(fan.serial, "command", data).ok
         assert tuple(last(fan, count)[9:13]) == codes, data
-        wait_for(lambda c=codes: app.unit(fan.serial)["state"]["operating_mode"] == app.state()["modes"][c[0]])
+        speeds = ["low", "medium", "high"]
+        wait_for(lambda c=codes: (s := app.unit(fan.serial)["state"])["operating_mode"] == app.state()["modes"][c[0]] and s["fan_speed"] == speeds[c[1]])
 
 
 def test_group_and_name(app, fan):

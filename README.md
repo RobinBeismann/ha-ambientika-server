@@ -13,6 +13,10 @@ Lüfter ──TCP 11000──▶ Ambientika Server ──MQTT──▶ Home Assi
 
 > **Stand:** Automatisch getestet mit simulierten Geräten und einem echten Home Assistant; mit ersten echten Lüftern (Firmware 1.1.13 und 1.1.14) in Betrieb. Inoffizielles Projekt ohne Verbindung zum Hersteller.
 
+## Eigene Zonen
+
+Die App übernimmt auf Wunsch die ganze Regelung: Räume frei zusammenfassen, Sensoren aus Home Assistant nutzen, feuchte Räume abluften und den Partnerraum mit frischer Luft versorgen, im Sommer keine Wärme hereinholen, und je Lüfter eine Wunschstärke für Tag, Dämmerung, Nacht und Ruhe. Die Südwind-Zonen und das Internet sind dafür nicht nötig.
+
 ## Installation
 
 [![App-Repository hinzufügen](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2FRobinBeismann%2Fha-ambientika-server)

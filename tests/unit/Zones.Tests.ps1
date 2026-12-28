@@ -1,0 +1,340 @@
+BeforeAll {
+    $modules = "$PSScriptRoot/../../ambientika_server/app/modules"
+    foreach ($m in 'Protocol', 'Mqtt', 'Core', 'Zones') { Import-Module "$modules/Ambientika$m.psm1" -Force -Global }
+    if (-not ('ZoneResponse' -as [type])) {
+        Add-Type -TypeDefinition 'public class ZoneResponse { public System.Collections.Generic.List<string> Sent = new System.Collections.Generic.List<string>(); public System.Threading.Tasks.Task<bool> Write(byte[] d, bool f) { Sent.Add(System.Convert.ToHexString(d).ToLowerInvariant()); return System.Threading.Tasks.Task.FromResult(true); } }'
+    }
+    $script:bath, $script:office = 'AA0000000001', 'AA0000000002'
+    $script:start = [DateTime]::new(2026, 7, 1, 12, 0, 0, [DateTimeKind]::Utc)
+
+    function Config([hashtable]$Zone = @{}, [hashtable]$Settings = @{}) {
+        @{ settings = $Settings; zones = @(@{ id = 'z1'; name = 'Bad und Büro'; units = @(
+                        @{ serial = $bath; humidity_entities = 'sensor.bath'; speeds = @{ day = 'medium'; twilight = 'low'; dark = 'low'; quiet = 'off' } }
+                        @{ serial = $office; humidity_entities = @('sensor.office', 'sensor.hall'); temperature_entity = 'sensor.office_t'; speeds = @{ day = 'high'; twilight = 'medium'; dark = 'low'; quiet = 'low' } }) } + $Zone) }
+    }
+    function Room([string]$Serial, $Humidity = 50, $Temperature = 21, $Air = $null) {
+        $absolute = if ($null -ne $Humidity -and $null -ne $Temperature) { Get-AmbAbsoluteHumidity $Temperature $Humidity } else { $null }
+        @{ serial = $Serial; humidity = $Humidity; temperature = $Temperature; absolute = $absolute; air = $Air; humidity_on = 65; humidity_off = 58; source = 'unit' }
+    }
+    function Outside($Temperature = $null, $Humidity = $null) {
+        @{ temperature = $Temperature; humidity = $Humidity; absolute = if ($null -ne $Humidity) { Get-AmbAbsoluteHumidity $Temperature $Humidity } else { $null } }
+    }
+    function Decide([object[]]$Rooms, [hashtable]$Outdoor = (Outside), [hashtable]$Memory = @{}, [int]$Minute = 0, [hashtable]$Zone = @{}) {
+        $c = ConvertTo-AmbZoneConfig (Config $Zone)
+        Get-AmbZoneDecision -Zone $c.zones[0] -Settings $c.settings -Rooms $Rooms -Outdoor $Outdoor -Memory $Memory -Now $start.AddMinutes($Minute)
+    }
+    function NewState([hashtable]$Zone = @{}, [hashtable]$Values = @{}) {
+        $dir = Join-Path $TestDrive ([guid]::NewGuid()); $null = New-Item -ItemType Directory $dir
+        $s = New-AmbState -Config @{ data_path = $dir; log_level = 'error'; setup_delay = 0 }
+        $s.MqttOnline = $true
+        Set-AmbZoneConfig $s (Config $Zone)
+        $s.Values = @{ Time = [DateTime]::UtcNow; Data = $Values }
+        $s
+    }
+    function Status([hashtable]$State, [string]$Serial, [int]$Mode = 8, [int]$Speed = 1, [int]$Humidity = 50, [int]$Role = 0, $Response) {
+        $b = [byte[]](@(1, 0) + [Convert]::FromHexString($Serial) + @($Mode, $Speed, 2, 21, $Humidity, 0, 0, 0, 0, $Role, 1, 1, 0xD0, 2))
+        Receive-AmbData $State -ConnectionId $Serial -Data $b -Response $Response -Address '10.0.0.5'
+    }
+    function OwnZone([hashtable]$State) { Set-AmbUnitSetting $State $bath @{ air_zone = 13 }; Set-AmbUnitSetting $State $office @{ air_zone = 14 } }
+    # Middle of a half cycle in which the first unit takes in air
+    function Even { [DateTime]::UnixEpoch.AddSeconds(140 * [Math]::Floor(([DateTime]::UtcNow - [DateTime]::UnixEpoch).TotalSeconds / 140) + 30) }
+}
+
+Describe 'Zone configuration' {
+    It 'fills in everything that is missing' {
+        $c = ConvertTo-AmbZoneConfig @{ zones = @(@{ name = 'A'; units = @(@{ serial = 'aa:00:00:00:00:01' }) }) }
+        $c.settings.half_cycle | Should -Be 70
+        $c.settings.light_entity | Should -Be 'sun.sun#elevation'
+        $c.zones[0].program | Should -Be 'auto'
+        $c.zones[0].id | Should -Match '^[a-z0-9]{8}$'
+        $c.zones[0].units[0].serial | Should -Be $bath
+        $c.zones[0].units[0].speeds.Keys | Sort-Object | Should -Be 'dark', 'day', 'quiet', 'twilight'
+    }
+    It 'survives saving and loading' {
+        $s = NewState
+        $before = $s.ZoneConfig | ConvertTo-Json -Depth 8 | ConvertFrom-Json
+        Import-AmbZone $s
+        $after = $s.ZoneConfig | ConvertTo-Json -Depth 8 | ConvertFrom-Json
+        $after.zones[0].units[1].humidity_entities | Should -Be $before.zones[0].units[1].humidity_entities
+        $after.zones[0].units[1].speeds.day | Should -Be 'high'
+        $s.ZoneConfig.zones[0].units[0].humidity_entities.Count | Should -Be 1
+    }
+    It 'refuses <Name>' -ForEach @(
+        @{ Name = 'a unit in two zones'; Data = @{ zones = @(@{ name = 'A'; units = @(@{ serial = 'AA0000000001' }) }, @{ name = 'B'; units = @(@{ serial = 'AA0000000001' }) }) } }
+        @{ Name = 'a zone without a name'; Data = @{ zones = @(@{ units = @() }) } }
+        @{ Name = 'an unknown speed'; Data = @{ zones = @(@{ name = 'A'; units = @(@{ serial = 'AA0000000001'; speeds = @{ day = 'turbo' } }) }) } }
+        @{ Name = 'an unknown program'; Data = @{ zones = @(@{ name = 'A'; program = 'smart' }) } }
+        @{ Name = 'template code as entity'; Data = @{ zones = @(@{ name = 'A'; units = @(@{ serial = 'AA0000000001'; temperature_entity = "a.b') }}{{ x" }) }) } }
+        @{ Name = 'drying that never ends'; Data = @{ zones = @(@{ name = 'A'; units = @(@{ serial = 'AA0000000001'; humidity_on = 50; humidity_off = 60 }) }) } }
+        @{ Name = 'dark above twilight'; Data = @{ settings = @{ dark_below = 5 } ; zones = @(@{ name = 'A' }) } }
+    ) { { ConvertTo-AmbZoneConfig $Data } | Should -Throw }
+    It 'keeps the old zones when the new ones are wrong' {
+        $s = NewState
+        { Set-AmbZoneConfig $s @{ zones = @(@{ name = '' }) } } | Should -Throw
+        $s.ZoneConfig.zones[0].name | Should -Be 'Bad und Büro'
+    }
+}
+
+Describe 'Decision' {
+    It 'reverses normally' { (Decide @((Room $bath), (Room $office))).pattern | Should -Be 'pendulum' }
+    It 'blows out of <Wet> when it is humid there' -ForEach @(@{ Wet = 'AA0000000001'; Dry = 'AA0000000002' }, @{ Wet = 'AA0000000002'; Dry = 'AA0000000001' }) {
+        $d = Decide @((Room $Wet 70), (Room $Dry 50))
+        $d.pattern, $d.reason | Should -Be 'flow', 'humidity'
+        $d.extract | Should -Be $Wet
+    }
+    It 'ends below the lower limit, not at the upper one' {
+        $m = @{}
+        (Decide @((Room $bath 66), (Room $office)) -Memory $m).pattern | Should -Be 'flow'
+        (Decide @((Room $bath 60), (Room $office)) -Memory $m -Minute 20).pattern | Should -Be 'flow'
+        (Decide @((Room $bath 57), (Room $office)) -Memory $m -Minute 30).pattern | Should -Be 'pendulum'
+        (Decide @((Room $bath 60), (Room $office)) -Memory $m -Minute 40).pattern | Should -Be 'pendulum'
+    }
+    It 'blows out of the more humid room when both are humid and does not flutter' {
+        $m = @{}
+        (Decide @((Room $bath 80), (Room $office 70)) -Memory $m).extract | Should -Be $bath
+        (Decide @((Room $bath 71), (Room $office 73)) -Memory $m -Minute 15).extract | Should -Be $bath
+        (Decide @((Room $bath 67), (Room $office 73)) -Memory $m -Minute 20).extract | Should -Be $office
+        (Decide @((Room $bath 80), (Room $office 73)) -Memory $m -Minute 22).extract | Should -Be $office -Because 'a direction lasts at least 10 minutes'
+        (Decide @((Room $bath 80), (Room $office 73)) -Memory $m -Minute 31).extract | Should -Be $bath
+    }
+    It 'turns at once when the first room is dry and the other one is humid' {
+        $m = @{}
+        (Decide @((Room $bath 70), (Room $office 50)) -Memory $m).extract | Should -Be $bath
+        (Decide @((Room $bath 50), (Room $office 70)) -Memory $m -Minute 2).extract | Should -Be $office
+    }
+    It 'pauses after two hours of drying' {
+        $m = @{}; $rooms = @((Room $bath 90), (Room $office))
+        $null = Decide $rooms -Memory $m
+        (Decide $rooms -Memory $m -Minute 119).pattern | Should -Be 'flow'
+        (Decide $rooms -Memory $m -Minute 121).reason | Should -Be 'humidity_pause'
+        (Decide $rooms -Memory $m -Minute 152).pattern | Should -Be 'flow'
+    }
+    It 'does not dry with outdoor air that contains more water' {
+        $d = Decide @((Room $bath 70 20), (Room $office 50 20)) (Outside 24 90)
+        $d.pattern, $d.reason, $d.speed | Should -Be 'pendulum', 'humid_outside', 'low'
+    }
+    It 'dries with cold humid winter air' { (Decide @((Room $bath 70 20), (Room $office 50 20)) (Outside 2 97)).reason | Should -Be 'humidity' }
+    It 'stops when it is warmer outside in summer' { (Decide @((Room $bath 50 25), (Room $office 50 25)) (Outside 31 30)).pattern | Should -Be 'off' }
+    It 'still dries on a hot day, through the heat exchanger' {
+        $d = Decide @((Room $bath 75 25), (Room $office 50 25)) (Outside 31 30)
+        $d.pattern, $d.reason | Should -Be 'pendulum', 'humidity_hot'
+    }
+    It 'welcomes warm air when the rooms are not warm' { (Decide @((Room $bath 50 19), (Room $office 50 19)) (Outside 24 30)).reason | Should -Be 'pendulum' }
+    It 'cools with outdoor air, into the warmest room' {
+        $d = Decide @((Room $bath 50 24), (Room $office 50 27)) (Outside 17 60)
+        $d.pattern, $d.reason | Should -Be 'flow', 'cooling'
+        $d.extract | Should -Be $bath
+        (Decide @((Room $bath 50 24), (Room $office 50 27)) (Outside 17 60) -Zone @{ cooling = $false }).pattern | Should -Be 'pendulum'
+    }
+    It 'raises the speed for bad air' {
+        $d = Decide @((Room $bath), (Room $office 50 21 1300))
+        $d.pattern, $d.reason, $d.speed | Should -Be 'pendulum', 'air_quality', 'boost'
+    }
+    It 'does not blow cold air into a cold room' { (Decide @((Room $bath 75 20), (Room $office 50 15)) (Outside -5 80)).reason | Should -Be 'cold' }
+    It 'slows down in dry air' { (Decide @((Room $bath 40), (Room $office 30))).speed | Should -Be 'low' }
+    It 'works without any values' { (Decide @((Room $bath $null $null), (Room $office $null $null))).pattern | Should -Be 'pendulum' }
+    It 'works with one unit alone' { (Decide @(, (Room $bath 70))).extract | Should -Be $bath }
+    It 'lets one of three rooms blow out and two take in' { (Decide @((Room $bath 70), (Room $office), (Room 'AA0000000003'))).extract | Should -Be $bath }
+    It 'follows the program <_>' -ForEach 'off', 'manual', 'pendulum' {
+        (Decide @((Room $bath 90), (Room $office)) -Zone @{ program = $_ }).pattern | Should -Be $_
+    }
+}
+
+Describe 'Rhythm and speed' {
+    BeforeAll {
+        $c = ConvertTo-AmbZoneConfig (Config); $zone = $c.zones[0]
+        function Target([int]$Index, [string]$Period = 'day', [double]$Second = 0, [hashtable]$Decision = @{ pattern = 'pendulum'; speed = 'wish'; extract = @() }) {
+            Get-AmbUnitTarget -Decision $Decision -Zone $zone -Unit $zone.units[$Index] -Index $Index -Period $Period -HalfCycle 70 -Now ([DateTime]::UnixEpoch.AddSeconds(1400 + $Second))
+        }
+    }
+    It 'always lets both units blow in opposite directions and changes every 70 s' {
+        foreach ($second in 0, 69, 70, 139, 140) { (Target 0 day $second).Mode | Should -Not -Be (Target 1 day $second).Mode }
+        (Target 0 day 0).Mode | Should -Be 'intake'; (Target 0 day 69).Mode | Should -Be 'intake'
+        (Target 0 day 70).Mode | Should -Be 'extraction'; (Target 0 day 140).Mode | Should -Be 'intake'
+    }
+    It 'uses the wanted speed of unit <Index> for <Period>' -ForEach @(
+        @{ Index = 0; Period = 'day'; Speed = 'medium' }, @{ Index = 1; Period = 'day'; Speed = 'high' }, @{ Index = 1; Period = 'twilight'; Speed = 'medium' }
+        @{ Index = 1; Period = 'dark'; Speed = 'low' }, @{ Index = 1; Period = 'quiet'; Speed = 'low' }
+    ) { (Target $Index $Period).Speed | Should -Be $Speed }
+    It 'switches a unit off when that is wanted' { (Target 0 quiet).Mode | Should -Be 'off' }
+    It 'is only louder than wanted by day' {
+        $d = @{ pattern = 'flow'; speed = 'boost'; extract = @($bath) }
+        (Target 0 day 0 $d).Speed | Should -Be 'high'; (Target 0 dark 0 $d).Speed | Should -Be 'low'; (Target 1 day 0 $d).Speed | Should -Be 'high'
+    }
+}
+
+Describe 'Values of a room' {
+    It 'prefers Home Assistant and takes the highest of several sensors' {
+        $s = NewState @{} @{ 'sensor.office' = '55.5'; 'sensor.hall' = '61'; 'sensor.office_t' = '20' }
+        Status $s $office -Humidity 90 -Response ([ZoneResponse]::new())
+        $r = Get-AmbRoom $s $s.ZoneConfig.zones[0].units[1]
+        $r.humidity, $r.temperature, $r.source | Should -Be 61, 20, 'home_assistant'
+    }
+    It 'uses the unit when the sensor is <_>' -ForEach 'unavailable', 'unknown', $null {
+        $s = NewState @{} @{ 'sensor.bath' = $_ }
+        Status $s $bath -Humidity 72 -Response ([ZoneResponse]::new())
+        $r = Get-AmbRoom $s $s.ZoneConfig.zones[0].units[0]
+        $r.humidity, $r.source | Should -Be 72, 'unit'
+    }
+    It 'uses the unit when Home Assistant has been silent for a while' {
+        $s = NewState @{} @{ 'sensor.bath' = '50' }
+        Status $s $bath -Humidity 72 -Response ([ZoneResponse]::new())
+        $s.Values.Time = [DateTime]::UtcNow.AddMinutes(-6)
+        (Get-AmbRoom $s $s.ZoneConfig.zones[0].units[0]).source | Should -Be 'unit'
+    }
+    It 'ignores the sensor of a unit while it takes in outdoor air' {
+        $s = NewState; OwnZone $s; $r = [ZoneResponse]::new()
+        $now = [DateTime]::UtcNow
+        $s.Air[13] = @{ zone = 13; direction = 'extraction'; since = $now.AddSeconds(-30); time = $now; house_id = 1 }
+        Status $s $bath -Humidity 70 -Response $r
+        $s.Air[13] = @{ zone = 13; direction = 'intake'; since = $now.AddSeconds(-30); time = $now; house_id = 1 }
+        Status $s $bath -Humidity 95 -Response $r
+        $s.Devices[$bath].Room.humidity | Should -Be 70
+    }
+    It 'reads all entities with one request' {
+        $s = NewState; $s.Config.supervisor_token = 't'
+        Mock Invoke-RestMethod { [pscustomobject]@{ 'sensor.bath' = '71'; 'sun.sun#elevation' = -3.5 } } -ModuleName AmbientikaZones
+        Update-AmbValue $s
+        Get-AmbNumber $s 'sensor.bath' | Should -Be 71
+        Get-AmbLight $s $s.ZoneConfig.zones[0] | Should -Be 'twilight'
+        Should -Invoke Invoke-RestMethod -ModuleName AmbientikaZones -Times 1 -Exactly -ParameterFilter { $Body -match "state_attr\('sun.sun', 'elevation'\)" -and $Body -match "states\('sensor.hall'\)" }
+    }
+    It 'tells the time of day from <Value>' -ForEach @(
+        @{ Value = 12; Light = 'day' }, @{ Value = -1; Light = 'twilight' }, @{ Value = -10; Light = 'dark' }, @{ Value = 'on'; Light = 'day' }
+        @{ Value = 'off'; Light = 'dark' }, @{ Value = 'twilight'; Light = 'twilight' }, @{ Value = 'unavailable'; Light = $null }
+    ) {
+        $s = NewState @{} @{ 'sun.sun#elevation' = $Value }
+        Get-AmbLight $s $s.ZoneConfig.zones[0] | Should -Be $Light
+    }
+    It 'prefers the brightness sensor of the zone' {
+        $s = NewState @{ light_entity = 'sensor.lux'; twilight_below = 50; dark_below = 5 } @{ 'sun.sun#elevation' = 40; 'sensor.lux' = '20' }
+        Get-AmbLight $s $s.ZoneConfig.zones[0] | Should -Be 'twilight'
+    }
+}
+
+Describe 'Control of the units' {
+    BeforeEach {
+        $s = NewState @{ quiet_entities = 'binary_sensor.bed' } @{ 'sun.sun#elevation' = 30; 'sensor.bath' = '50'; 'sensor.office' = '50'; 'binary_sensor.bed' = 'off' }
+        OwnZone $s
+        $a, $b = [ZoneResponse]::new(), [ZoneResponse]::new()
+        Status $s $bath -Mode 0 -Response $a; Status $s $office -Mode 0 -Response $b
+        $t = Even
+    }
+    It 'starts both units in opposite directions, silently and at their own speed' {
+        Update-AmbZone $s $t
+        $a.Sent | Should -Be '0200aa0000000001010801020102'
+        $b.Sent | Should -Be '0200aa0000000002010702020102'
+    }
+    It 'sends nothing twice and repeats only what was not taken over' {
+        Update-AmbZone $s $t; Update-AmbZone $s $t.AddSeconds(5)
+        $a.Sent.Count | Should -Be 1
+        Status $s $bath -Mode 8 -Speed 1 -Response $a
+        Update-AmbZone $s $t.AddSeconds(30)
+        $a.Sent.Count | Should -Be 1; $b.Sent.Count | Should -Be 2
+    }
+    It 'turns the air towards the humid room: <Wet>' -ForEach @(@{ Wet = 'bath' }, @{ Wet = 'office' }) {
+        $s.Values.Data["sensor.$Wet"] = '80'
+        foreach ($seconds in 0, 70) {
+            Update-AmbZone $s $t.AddSeconds($seconds)
+            $s.Devices[$bath].Target.Mode | Should -Be $(if ($Wet -eq 'bath') { 'extraction' } else { 'intake' })
+            $s.Devices[$office].Target.Mode | Should -Be $(if ($Wet -eq 'bath') { 'intake' } else { 'extraction' })
+        }
+    }
+    It 'gets quiet when somebody is in bed' {
+        $s.Values.Data['binary_sensor.bed'] = 'on'
+        Update-AmbZone $s $t
+        $s.Devices[$bath].Target.Mode | Should -Be 'off'
+        $s.Devices[$office].Target.Speed | Should -Be 'low'
+    }
+    It 'lets a unit reverse on its own when it <Name>' -ForEach @(
+        @{ Name = 'leaves the zone'; Change = { Set-AmbZoneConfig $s @{ zones = @() } } }
+        @{ Name = 'gets controlled by hand'; Change = { Set-AmbZoneValue $s -ZoneId z1 -Program manual } }
+    ) {
+        Status $s $bath -Mode 7 -Speed 1 -Response $a
+        & $Change
+        $a.Sent | Should -Be '0200aa0000000001010201020102'
+    }
+    It 'shows rooms always as a list' {
+        (Get-AmbZoneOverview (NewState)).zones[0].rooms.GetType().IsArray | Should -BeTrue
+        Set-AmbZoneConfig $s @{ zones = @(@{ id = 'one'; name = 'A'; units = @(@{ serial = $bath }) }) }
+        Update-AmbZone $s $t
+        (Get-AmbZoneOverview $s | ConvertTo-Json -Depth 8) | Should -Match '"rooms": \['
+    }
+    It 'never uses smart or auto' {
+        foreach ($i in 0..20) { Update-AmbZone $s $t.AddSeconds(35 * $i) }
+        foreach ($hex in @($a.Sent) + @($b.Sent)) { $hex.Substring(18, 2) | Should -BeIn '07', '08', '0b' }
+    }
+    It 'leaves the units alone in the program manual and refuses manual commands otherwise' {
+        { Add-AmbCommand $s $s.Devices[$bath] @{ fan_speed = 'low' } } | Should -Throw '*zone*'
+        Set-AmbZoneValue $s -ZoneId z1 -Program manual
+        Update-AmbZone $s $t
+        $a.Sent.Count | Should -Be 0
+        { Add-AmbCommand $s $s.Devices[$bath] @{ fan_speed = 'low' } } | Should -Not -Throw
+    }
+    It 'waits a minute before it believes that it is dark' {
+        Update-AmbZone $s $t
+        $s.Values.Data['sun.sun#elevation'] = -20
+        Update-AmbZone $s $t.AddSeconds(1); $s.ZoneRun['z1'].Light | Should -Be 'day'
+        Update-AmbZone $s $t.AddSeconds(62); $s.ZoneRun['z1'].Light | Should -Be 'dark'
+    }
+    It 'hands over to the heat recovery of the units when the app ends' {
+        Status $s $bath -Mode 8 -Response $a
+        Stop-AmbZone $s
+        $a.Sent[-1].Substring(18, 2) | Should -Be '02'
+    }
+    It 'also hands over when the unit has not yet confirmed the last command' {
+        Update-AmbZone $s $t
+        Stop-AmbZone $s
+        $a.Sent[-1].Substring(18, 2) | Should -Be '02'
+    }
+    It 'takes program and speeds from Home Assistant' {
+        Invoke-AmbMessage $s 'ambientika/zone_z1/set/program' 'pendulum' $false
+        Invoke-AmbMessage $s "ambientika/$bath/set/speed_day" 'low' $false
+        $s.ZoneConfig.zones[0].program | Should -Be 'pendulum'
+        $s.ZoneConfig.zones[0].units[0].speeds.day | Should -Be 'low'
+        { Invoke-AmbMessage $s 'ambientika/zone_z1/set/program' 'smart' $false } | Should -Not -Throw
+        $s.ZoneConfig.zones[0].program | Should -Be 'pendulum'
+    }
+    It 'offers zone entities and removes them with the zone' {
+        $m = $null; while ($s.Outbox.TryDequeue([ref]$m)) { }
+        Publish-AmbAll $s
+        $all = @{}; while ($s.Outbox.TryDequeue([ref]$m)) { $all[$m.Topic] = $m.Payload }
+        ($all['homeassistant/select/ambientika_zone_z1/program/config'] | ConvertFrom-Json).options | Should -Contain 'auto'
+        $all["homeassistant/select/ambientika_$bath/speed_quiet/config"] | Should -Not -BeNullOrEmpty
+        $all["homeassistant/climate/ambientika_$bath/climate/config"] | Should -Be ''
+        Set-AmbZoneConfig $s @{ zones = @() }
+        $all = @{}; while ($s.Outbox.TryDequeue([ref]$m)) { $all[$m.Topic] = $m.Payload }
+        $all['homeassistant/select/ambientika_zone_z1/program/config'] | Should -Be ''
+        $all["homeassistant/climate/ambientika_$bath/climate/config"] | Should -Not -BeNullOrEmpty
+    }
+}
+
+Describe 'Leaving native zones' {
+    BeforeEach {
+        $s = NewState; $r = [ZoneResponse]::new()
+        Status $s $bath -Role 2 -Response $r
+    }
+    It 'never sends a made up house number' {
+        Update-AmbZone $s
+        $r.Sent.Count | Should -Be 0
+        $s.ZoneConfig.settings.house_id | Should -Be 0
+    }
+    It 'takes the house from the broadcasts and a zone number that is free' {
+        $s.Air[15] = @{ zone = 15; direction = 'intake'; since = [DateTime]::UtcNow; time = [DateTime]::UtcNow; house_id = 33272 }
+        Update-AmbZone $s
+        $r.Sent | Should -Be '0200aa000000000100000ef8810000'
+        (Get-AmbUnitSetting $s $bath native_role) | Should -Be 'slave_opposite_master'
+        Update-AmbZone $s
+        $r.Sent.Count | Should -Be 1 -Because 'every setup makes the unit beep'
+        Status $s $bath -Role 0 -Mode 0 -Response $r
+        Update-AmbZone $s
+        $r.Sent[-1].Substring(16, 2) | Should -Be '01'
+    }
+    It 'puts a unit back' {
+        $s.Air[1] = @{ zone = 1; direction = 'intake'; since = [DateTime]::UtcNow; time = [DateTime]::UtcNow; house_id = 33272 }
+        { Restore-AmbNative $s $s.Devices[$bath] -Role slave_opposite_master -Zone 3 } | Should -Throw '*zone*'
+        Set-AmbZoneConfig $s @{ zones = @() }
+        Restore-AmbNative $s $s.Devices[$bath] -Role slave_opposite_master -Zone 3
+        $r.Sent[-1] | Should -Be '0200aa0000000001000203f8810000'
+    }
+}

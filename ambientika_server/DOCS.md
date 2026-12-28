@@ -2,7 +2,7 @@
 
 ## Einrichtung
 
-1. **Lüfter vorbereiten:** Alle Geräte müssen mit der Südwind-App eingerichtet sein (WLAN, Master/Slave, Zonen). Der Server ändert diese Einrichtung nicht.
+1. **Lüfter vorbereiten:** Alle Geräte müssen mit der Südwind-App eingerichtet sein (WLAN, Master/Slave, Zonen). Der Server ändert diese Einrichtung nur bei Lüftern in eigenen Zonen.
 2. **MQTT:** Einen Broker einrichten, z. B. die App Mosquitto, und die MQTT-Integration in Home Assistant hinzufügen. Der Server findet diesen Broker selbst.
 3. **App starten** und im Protokoll auf `MQTT connected` achten.
 4. **DNS umleiten:** Im Router, Pi-hole oder AdGuard `app.ambientika.eu` auf die IP-Adresse von Home Assistant zeigen lassen.
@@ -25,7 +25,52 @@ Gilt der DNS-Server für das ganze Netz, hat bei ausgeschaltetem Home Assistant 
 
 **Solange die Umleitung aktiv ist, funktionieren die Südwind-App, deren Zeitpläne und Cloud-Integrationen für diese Lüfter nicht.** Zeitpläne lassen sich als Automation in Home Assistant anlegen. Zurück zur Cloud: DNS-Eintrag entfernen und den Lüfter stromlos schalten.
 
+## Eigene Zonen
+
+Die App steuert die Lüfter selbst und benutzt dafür nur Zuluft, Abluft und Aus. In der Weboberfläche unter **Neue Zone** die Lüfter ankreuzen, die sich gegenseitig ausgleichen sollen. Jede Änderung wird sofort gespeichert.
+
+**Beim ersten Mal wird ein Lüfter aus seiner Südwind-Zone gelöst.** Das geht ohne Internet; das Gerät piept dabei einmal. Danach arbeitet jeder Lüfter allein. Folgen einem Master noch Slaves, die nicht in einer eigenen Zone sind, verlieren sie ihren Takt; am besten alle Lüfter einer Südwind-Zone gemeinsam übernehmen.
+
+**Zurück:** Lüfter aus der Zone entfernen und unter **Einstellungen** die alte Rolle und Zone zurückstellen. Die Rolle merkt sich die App, die Zonennummer nur mit Cloud-Login.
+
+### Was „Automatisch“ macht
+
+Die erste zutreffende Zeile gilt:
+
+| Lage | Verhalten |
+|---|---|
+| Ab Sommertemperatur (23 °C) und draußen mindestens 1 °C wärmer | Pause. Ist ein Raum feucht oder die Luft schlecht, wird pendelnd gelüftet |
+| Ein Raum ist zu feucht | Er bläst dauerhaft ab, die anderen ziehen frische Luft an |
+| Alle Räume sind zu feucht | Der trockenste zieht Luft an, die anderen blasen ab |
+| CO₂ über der Grenze | Pendeln mit einer Stufe mehr |
+| Raum mindestens 24 °C und draußen 2 °C kühler | Kühle Luft strömt in den wärmsten Raum |
+| Raum unter 35 % Feuchte | Pendeln mit niedriger Stufe |
+| Sonst | Gegenläufiges Pendeln, Wechsel alle 70 s |
+
+Entfeuchtet wird nur, wenn die Außenluft weniger Wasser enthält als die Raumluft (absolute Feuchte). Dafür braucht die App Außentemperatur und Außenfeuchte; ohne sie entfallen auch Sommerbetrieb und Kühlen. Eine Richtung bleibt mindestens 10 Minuten. Nach zwei Stunden Entfeuchten folgen 30 Minuten Pendeln. In Räume unter 16 °C strömt keine direkte Außenluft.
+
+### Sensoren
+
+Je Lüfter lassen sich mehrere Feuchtesensoren (der höchste Wert zählt), ein Temperatur- und ein CO₂-Sensor aus Home Assistant wählen. Fehlt ein Sensor oder ist er nicht verfügbar, gilt der des Lüfters. Dieser misst aber den Luftstrom und sagt bei Zuluft nichts über den Raum. Die App wertet ihn deshalb nur bei Abluft aus. Während ein Raum länger Zuluft bekommt, bemerkt nur ein Sensor aus Home Assistant, dass er feucht wird.
+
+### Wunschstärke
+
+Pro Lüfter gibt es je eine Stufe (oder Aus) für Tag, Dämmerung, Nacht und Ruhe.
+
+- **Tageszeit:** Standard ist die Sonnenhöhe aus `sun.sun` (Dämmerung unter 0°, Nacht unter −6°). Möglich ist auch ein Helligkeitssensor mit eigenen Grenzen, allgemein oder je Zone. Der Dämmerungssensor der Lüfter ist nur in Smart und Automatik einstellbar und wird nicht verwendet.
+- **Ruhe:** Gilt, solange einer der gewählten Sensoren an ist, z. B. die Bettbelegung, und geht jeder Tageszeit vor.
+- Stärker als gewünscht laufen die Lüfter nur am Tag, bei Feuchte oder schlechter Luft; das lässt sich abschalten.
+
+### Gut zu wissen
+
+- Beim Pendeln sendet die App alle 70 Sekunden einen leisen Befehl, also rund 1200 am Tag und Lüfter. Ob die Geräte dabei jedes Mal etwas dauerhaft speichern, ist nicht bekannt. Ein längerer Wechsel verringert die Zahl, aber auch die Wärmerückgewinnung.
+- Wird die App beendet, schaltet sie die Lüfter auf ihre eigene Wärmerückgewinnung. Fällt Home Assistant plötzlich aus, bleiben sie in der letzten Richtung, bis die App wieder läuft.
+- Die tatsächliche Luftrichtung und die Hausnummer liest die App aus den Rundsendungen der Lüfter (UDP 45000 bis 45015). Dafür müssen sie im selben Netz sein wie Home Assistant. Ohne diese Daten lassen sich Lüfter nicht aus Südwind-Zonen lösen.
+- Im Programm **Manuell** sind die Lüfter der Zone wieder einzeln bedienbar.
+
 ## Gruppen
+
+Für Lüfter ohne eigene Zone:
 
 Die Weboberfläche zeigt einen Master zusammen mit seinen Slaves. Die Lüfter melden weder ihren Namen noch, zu welchem Master sie gehören; beides kennt nur die Cloud des Herstellers.
 
@@ -70,19 +115,21 @@ Für alle Geräte: Temperatur, Luftfeuchtigkeit, Taupunkt, absolute Feuchte, Luf
 
 Die Betriebsarten heißen wie in der Integration ha-ambientika-ventilation: `smart`, `auto`, `heat_recovery`, `night`, `away`, `surveillance`, `timed_extraction`, `extraction`, `intake`, `master_slave_flow`, `slave_master_flow`, `off`.
 
-Nicht enthalten sind Werte, die es nur in der Cloud gibt (Zeitplan-Kalender, Räume, Häuser), die berechneten Laufzeit- und Energiewerte sowie die Luftrichtung aus den UDP-Broadcasts.
+Lüfter in eigenen Zonen haben statt der Bedienelemente vier Wunschstufen und die Luftrichtung. Jede Zone ist ein eigenes Gerät mit Programm, aktuellem Betrieb, Tageszeit und Ruhe.
+
+Nicht enthalten sind Werte, die es nur in der Cloud gibt (Zeitplan-Kalender, Räume, Häuser) und die berechneten Laufzeit- und Energiewerte.
 
 ## Optionen
 
 - **Geräte:** Name und bei Slaves der Master, je Seriennummer. Vorrang haben Werte aus der Weboberfläche, danach die aus der Cloud. Die Seriennummer steht in der Weboberfläche und entspricht der MAC-Adresse.
-- **Außentemperatur und Außenfeuchte:** Zwei Entitäten aus Home Assistant. Der Modus Smart berücksichtigt das Außenwetter, das sonst die Cloud liefert. Der Server beantwortet damit die regelmäßigen 8-Byte-Anfragen der Lüfter; dass diese das Wetter abfragen, ist eine Vermutung.
+- **Außentemperatur und Außenfeuchte:** Zwei Entitäten aus Home Assistant, auch für eigene Zonen, solange dort keine anderen eingetragen sind. Der Modus Smart berücksichtigt das Außenwetter, das sonst die Cloud liefert. Der Server beantwortet damit die regelmäßigen 8-Byte-Anfragen der Lüfter; dass diese das Wetter abfragen, ist eine Vermutung.
 - **MQTT:** Nur für einen Broker, den Home Assistant nicht kennt.
 - **Protokollstufe `debug`:** Zeigt jeden Frame, hilfreich für Fehlerberichte.
 - **Rohbefehle:** Erlaubt `POST api/devices/<Seriennummer>/raw` mit `{"hex": "…"}`.
 
 ## Sicherheit
 
-Das Protokoll der Lüfter kennt weder Anmeldung noch Verschlüsselung. Die Ports 11000 und 53 dürfen deshalb nur im eigenen Netz erreichbar sein. Die Weboberfläche ist nur über Home Assistant erreichbar.
+Das Protokoll der Lüfter kennt weder Anmeldung noch Verschlüsselung. Die Ports 11000, 53 und 45000 bis 45015 dürfen deshalb nur im eigenen Netz erreichbar sein. Die Weboberfläche ist nur über Home Assistant erreichbar.
 
 ## Fehlersuche
 

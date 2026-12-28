@@ -5,7 +5,7 @@ BeforeDiscovery {
 }
 BeforeAll {
     $modules = "$PSScriptRoot/../../ambientika_server/app/modules"
-    foreach ($m in 'Protocol', 'Mqtt', 'Core') { Import-Module "$modules/Ambientika$m.psm1" -Force -Global }
+    foreach ($m in 'Protocol', 'Mqtt', 'Core', 'Zones') { Import-Module "$modules/Ambientika$m.psm1" -Force -Global }
     Add-Type -TypeDefinition @'
 public class FakeResponse {
     public System.Collections.Generic.List<byte[]> Sent = new System.Collections.Generic.List<byte[]>();
@@ -246,7 +246,7 @@ Describe 'Home Assistant discovery' {
     }
     It 'gives every entity a unique id and valid JSON' {
         $ids = $master.Values | ForEach-Object { ($_ | ConvertTo-Json -Depth 6 | ConvertFrom-Json).unique_id }
-        @($ids | Sort-Object -Unique).Count | Should -Be $master.Count
+        @($ids | Sort-Object -Unique).Count | Should -Be @($master.Values | Where-Object { $_ }).Count
     }
     It 'only uses values that exist in the state' {
         $keys = (Get-AmbStatePayload $s $s.Devices['001122334455']).Keys

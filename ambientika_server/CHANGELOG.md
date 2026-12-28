@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.0
+
+- Own zones: the app moves the units itself, only with the modes intake, extraction and off. A humid room blows out while the other rooms of the zone take in fresh air, in every direction.
+- Sensors from Home Assistant for every room; without them the sensors of the unit are used.
+- Automatic program with summer mode, cooling by night, CO2 and protection against dry, cold and humid outdoor air.
+- Wanted fan speed for every unit by day, at twilight, at night and when it has to be quiet (for example a bed sensor).
+- Units leave their native zones without internet and can be put back.
+- The log in the web page shows the newest messages first.
+
 ## 0.5.1
 
 - Preparation for own zones: receives the airflow broadcasts of the units (UDP 45000 to 45015) and shows them in `/api/state`.

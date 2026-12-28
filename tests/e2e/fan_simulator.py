@@ -18,7 +18,7 @@ import time
 class FanSimulator:
     """One unit. generation: "1.1.14" (22 bytes), "0.0.28" (21) or "0.0.11" (19)."""
 
-    def __init__(self, port, serial="001122334455", generation="1.1.14", role=0, interval=30.0):
+    def __init__(self, port, serial="001122334455", generation="1.1.14", role=0, interval=30.0, air_port=0, zone=0, house=33272):
         self.port, self.serial, self.generation = port, serial.upper(), generation
         self.mac = bytes.fromhex(serial)
         self.header = 0x20 if generation == "1.1.14" else 0x00
@@ -28,6 +28,8 @@ class FanSimulator:
         self.interval = interval
         self.commands: list[bytes] = []
         self.sock: socket.socket | None = None
+        self.air_port, self.zone, self.house = air_port, zone, house
+        self.setups: list[bytes] = []
 
     @property
     def mode(self):
@@ -54,6 +56,17 @@ class FanSimulator:
     def send_status(self):
         if sock := self.sock:
             sock.sendall(self.status_frame())
+            self.send_air()
+
+    def send_air(self):
+        """Broadcast of a master: what the fan does (only the directions the app itself selects)."""
+        if not self.air_port or self.values[9] != 0:
+            return
+        direction = {7: 1, 8: 2}.get(self.mode, 0)
+        coupling = 3 if direction else 2
+        frame = bytes([0x65, 0x30 | self.zone, coupling << 4 | direction << 2 | self.values[1] & 3]) + self.house.to_bytes(4, "big")
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+            udp.sendto(frame, ("127.0.0.1", self.air_port + self.zone))
 
     def disconnect(self):
         sock, self.sock = self.sock, None
@@ -67,7 +80,11 @@ class FanSimulator:
                 data = sock.recv(256)
                 if not data:
                     return
-                self._handle(data)
+                # TCP keeps no borders: several commands can arrive at once.
+                start = bytes([2, self.header]) + self.mac
+                assert data.startswith(start), data.hex()
+                for part in data.split(start)[1:]:
+                    self._handle(start + part)
             except TimeoutError:
                 pass
             except OSError:
@@ -81,6 +98,13 @@ class FanSimulator:
 
     def _handle(self, data):
         assert data[0] == 2 and data[1] == self.header and data[2:8] == self.mac, data.hex()
+        if data[8] == 0:
+            # Role, zone and house; the status shows only the role.
+            assert len(data) == 15
+            self.setups.append(data)
+            self.values[9], self.zone, self.house = data[9], data[10], int.from_bytes(data[11:15], "little")
+            self.send_status()
+            return
         self.commands.append(data)
         if data[8] == 1:
             assert len(data) in (13, 14)

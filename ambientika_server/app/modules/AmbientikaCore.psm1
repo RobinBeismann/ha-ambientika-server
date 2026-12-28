@@ -5,7 +5,7 @@
 #>
 Set-StrictMode -Version 3.0
 
-$script:Version = '0.5.1'
+$script:Version = '0.6.0'
 # Settings that the official app offers in each mode; all other modes take none.
 $script:ModeSettings = @{
     smart             = @('light_sensor_level')
@@ -32,12 +32,12 @@ function New-AmbState {
         weather_temperature_entity = ''; weather_humidity_entity = ''
         enable_raw_commands = $false; log_level = 'info'
         dns_enabled = $false; dns_redirect_ip = ''; dns_upstream = ''; dns_name = 'app.ambientika.eu'; dns_port = 53
-        air_port = 45000
+        air_port = 45000; setup_delay = 60
         cloud_username = ''; cloud_password = ''; cloud_url = 'https://app.ambientika.eu:4521'
         data_path = '/data'; supervisor_token = ''; supervisor_url = 'http://supervisor'
     }
     foreach ($key in @($Config.Keys)) { if ($null -ne $Config[$key]) { $defaults[$key] = $Config[$key] } }
-    return [hashtable]::Synchronized(@{
+    $state = [hashtable]::Synchronized(@{
             Config      = $defaults
             Devices     = [System.Collections.Concurrent.ConcurrentDictionary[string, hashtable]]::new()
             Connections = [System.Collections.Concurrent.ConcurrentDictionary[string, hashtable]]::new()
@@ -49,6 +49,12 @@ function New-AmbState {
             Weather     = $null
             Air         = [hashtable]::Synchronized(@{})
             AirStatus   = 'off'
+            ZoneConfig  = $null
+            ZoneRun     = [hashtable]::Synchronized(@{})
+            Values      = $null
+            ValuesNext  = [DateTime]::MinValue
+            ValuesError = ''
+            Outdoor     = @{ temperature = $null; humidity = $null; absolute = $null }
             MqttStatus  = 'not connected'
             MqttOnline  = $false
             DnsStatus   = 'off'
@@ -57,6 +63,8 @@ function New-AmbState {
             Heartbeat   = [DateTime]::MinValue
             Started     = [DateTime]::UtcNow
         })
+    Import-AmbZone $state
+    return $state
 }
 
 function Write-AmbLog {
@@ -82,7 +90,7 @@ function Import-AmbConfig {
         $value = [string]$Environment[$name]
         $config[$key] = switch -Regex ($key) {
             '^(silent_commands|enable_raw_commands|dns_enabled)$' { $value -in 'true', '1', 'yes' }
-            '^(mqtt_port|stale_timeout|command_delay_ms|dns_port|air_port)$' { [int]$value }
+            '^(mqtt_port|stale_timeout|command_delay_ms|dns_port|air_port|setup_delay)$' { [int]$value }
             '^devices$' { , @($value | ConvertFrom-Json -AsHashtable) }
             default { $value }
         }
@@ -169,7 +177,7 @@ function ConvertFrom-AmbCloudHouse {
     foreach ($serial in $units.Keys) {
         $unit = $units[$serial]
         $master = if ($unit.zone -and $unit.role -notin 'Master', '0' -and $masters.ContainsKey($unit.zone)) { $masters[$unit.zone] } else { '' }
-        $result[$serial] = @{ name = $unit.name; master = $master }
+        $result[$serial] = @{ name = $unit.name; master = $master; zone = ($unit.zone -split '/')[-1] }
     }
     return $result
 }
@@ -213,7 +221,7 @@ function Update-AmbCloud {
 }
 
 function Set-AmbUnitSetting {
-    <# Change and save command_flag, name or master (serial of the master that a slave follows, empty for none). #>
+    <# Change and save command_flag, name, master (serial of the master that a slave follows, empty for none), air_zone (own zone number) and the native role and zone from before. #>
     param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][string]$Serial, [Parameter(Mandatory)][hashtable]$Values)
     $clean = @{}
     foreach ($key in $Values.Keys) {
@@ -226,6 +234,8 @@ function Set-AmbUnitSetting {
                 if ($value -and $value -notmatch '^[0-9A-F]{12}$') { throw "Invalid serial '$value'" }
                 if ($value -eq $Serial) { throw 'A unit cannot follow itself' }
             }
+            { $_ -in 'air_zone', 'native_zone' } { if ($value -notmatch '^([0-9]|1[0-5])?$') { throw 'A zone number goes from 0 to 15' } }
+            'native_role' { if ($value -and $value -notin (Get-AmbOption device_role)) { throw "Invalid role '$value'" } }
             default { throw "Unknown setting '$key'" }
         }
         $clean[$key] = $value
@@ -272,6 +282,7 @@ function Get-AmbDevice {
             Response = $null; ConnectionId = $null; Online = $false; LastSeen = [DateTime]::MinValue
             LastSpeed = 'low'; Pending = $null; PendingSince = $null; Awaiting = $null; AwaitingSince = $null
             LightSensor = $false; Announced = $null; Address = $null; WeatherSent = [DateTime]::MinValue
+            Room = $null; Target = $null; SetupNext = [DateTime]::MinValue
         })
     return $State.Devices.GetOrAdd($Serial, $device)
 }
@@ -364,7 +375,8 @@ function Update-AmbStatus {
         $Device.Awaiting = $null
     }
     if ($Status.light_sensor_level -notin $null, 'not_available') { $Device.LightSensor = $true }
-    if ($Device.Announced -ne "$($Status.device_role)/$($Device.LightSensor)") { Publish-AmbDiscovery $State $Device }
+    Update-AmbOwnValue $State $Device
+    if ($Device.Announced -ne (Get-AmbAnnounceKey $State $Device)) { Publish-AmbDiscovery $State $Device }
     if (-not $wasOnline) { Publish-Amb $State "$($Device.Serial)/availability" 'online' }
     Publish-AmbState $State $Device
 }
@@ -461,6 +473,7 @@ function Add-AmbCommand {
     }
     if (-not $Device.Online) { throw "$($Device.Name) is not connected" }
     if (-not (Test-AmbMaster $Device)) { throw "$($Device.Name) is a slave and follows its master" }
+    if (Test-AmbManaged $State $Device.Serial) { throw "$($Device.Name) is controlled by its zone; set the zone to manual first" }
     [System.Threading.Monitor]::Enter($Device.SyncRoot)
     try {
         if ($null -eq $Device.Pending) { $Device.Pending = @{}; $Device.PendingSince = [DateTime]::UtcNow }
@@ -510,6 +523,7 @@ function Send-AmbTestCommand {
     <# Repeat the current state with a given flag, to find out which one does not beep. #>
     param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][hashtable]$Device, [Parameter(Mandatory)][string]$Flag, [string]$OperatingMode)
     if (-not (Test-AmbMaster $Device)) { throw "$($Device.Name) is not a connected master" }
+    if (Test-AmbManaged $State $Device.Serial) { throw "$($Device.Name) is controlled by its zone; set the zone to manual first" }
     $fields = @{ operating_mode = if ($OperatingMode) { $OperatingMode } else { [string]$Device.Status.operating_mode } }
     $status = $Device.Status
     $plan = Get-AmbPlan $Device $fields
@@ -547,7 +561,9 @@ function Get-AmbStatePayload {
     $on = $s.operating_mode -ne 'off'
     $speedMode = Test-AmbSetting $s.operating_mode fan_speed
     $flag = Get-AmbUnitSetting $State $Device.Serial command_flag
-    return [ordered]@{
+    $air = Get-AmbAir $State $Device.Serial
+    $found = Get-AmbUnitZone $State $Device.Serial
+    $payload = [ordered]@{
         power               = if ($on) { 'ON' } else { 'OFF' }
         operating_mode      = $s.operating_mode
         last_operating_mode = $s.last_operating_mode
@@ -576,7 +592,10 @@ function Get-AmbStatePayload {
         radio_at_firmware   = if ($Device.Firmware) { $Device.Firmware.radio_at } else { $null }
         command_flag        = if ($flag) { $flag } else { 'auto' }
         address             = $Device.Address
+        airflow             = if ($air) { $air.direction } else { $null }
     }
+    if ($found) { foreach ($period in $found.Unit.speeds.Keys) { $payload["speed_$period"] = $found.Unit.speeds[$period] } }
+    return $payload
 }
 
 function Publish-AmbState {
@@ -592,7 +611,11 @@ function Get-AmbDiscovery {
     $serial = $Device.Serial
     $base = "$($config.base_topic)/$serial"
     $german = $config.language -eq 'de'
-    $master = Test-AmbMaster $Device
+    $managed = Test-AmbManaged $State $serial
+    $isMaster = Test-AmbMaster $Device
+    # Units in an own zone are controlled there and not by hand.
+    $master = $isMaster -and -not $managed
+    $own = (Get-AmbUnitSetting $State $serial air_zone) -ne ''
     $modes = Get-AmbOption operating_mode
     $value = { param($key) "{{ value_json.$key }}" }
     $deviceInfo = [ordered]@{
@@ -605,7 +628,7 @@ function Get-AmbDiscovery {
         @{ topic = "$base/availability" }
     )
 
-    # platform, key, German name, English name, only for masters, configuration
+    # platform, key, German name, English name, condition ($true: controllable by hand), configuration
     $entities = @(
         , @('climate', 'climate', $null, $null, $true, @{
                 modes = @('off', 'fan_only'); mode_state_topic = "$base/state"; mode_state_template = & $value hvac_mode
@@ -630,8 +653,8 @@ function Get-AmbDiscovery {
         , @('select', 'operating_mode', 'Betriebsart', 'Operating mode', $true, @{ options = $modes; icon = 'mdi:hvac'; command_topic = "$base/set/operating_mode" })
         , @('select', 'humidity_level', 'Feuchteziel', 'Humidity target', $true, @{ options = Get-AmbOption humidity_level; icon = 'mdi:water-percent'; command_topic = "$base/set/humidity_level" })
         , @('select', 'light_sensor_level', 'Dämmerungssensor', 'Twilight sensor', $true, @{ options = @('off', 'low', 'medium'); icon = 'mdi:theme-light-dark'; command_topic = "$base/set/light_sensor_level" })
-        , @('select', 'command_flag', 'Befehlskennung', 'Command flag', $true, @{ options = @('auto') + (Get-AmbCommandFlag); icon = 'mdi:volume-off'; entity_category = 'config'; command_topic = "$base/set/command_flag" })
-        , @('button', 'reset_filter', 'Filterstatus zurücksetzen', 'Reset filter status', $true, @{ icon = 'mdi:air-filter'; command_topic = "$base/set/reset_filter" })
+        , @('select', 'command_flag', 'Befehlskennung', 'Command flag', 'master', @{ options = @('auto') + (Get-AmbCommandFlag); icon = 'mdi:volume-off'; entity_category = 'config'; command_topic = "$base/set/command_flag" })
+        , @('button', 'reset_filter', 'Filterstatus zurücksetzen', 'Reset filter status', 'master', @{ icon = 'mdi:air-filter'; command_topic = "$base/set/reset_filter" })
         , @('sensor', 'temperature', 'Temperatur', 'Temperature', $false, @{ device_class = 'temperature'; unit_of_measurement = '°C'; state_class = 'measurement' })
         , @('sensor', 'humidity', 'Luftfeuchtigkeit', 'Humidity', $false, @{ device_class = 'humidity'; unit_of_measurement = '%'; state_class = 'measurement' })
         , @('sensor', 'dew_point', 'Taupunkt', 'Dew point', $false, @{ device_class = 'temperature'; unit_of_measurement = '°C'; state_class = 'measurement' })
@@ -646,6 +669,11 @@ function Get-AmbDiscovery {
         , @('sensor', 'radio_firmware', 'Funk-Firmware', 'Radio firmware', $false, @{ entity_category = 'diagnostic'; enabled_by_default = $false })
         , @('sensor', 'micro_firmware', 'Controller-Firmware', 'Controller firmware', $false, @{ entity_category = 'diagnostic'; enabled_by_default = $false })
         , @('sensor', 'radio_at_firmware', 'Funk-AT-Firmware', 'Radio AT firmware', $false, @{ entity_category = 'diagnostic'; enabled_by_default = $false })
+        , @('sensor', 'airflow', 'Luftrichtung', 'Airflow', 'own', @{ device_class = 'enum'; options = @('stopped', 'extraction', 'intake', 'unknown'); icon = 'mdi:swap-horizontal' })
+        , @('select', 'speed_day', 'Wunschstufe Tag', 'Wanted speed by day', 'managed', @{ options = @('off') + $script:Speeds; icon = 'mdi:weather-sunny'; entity_category = 'config'; command_topic = "$base/set/speed_day" })
+        , @('select', 'speed_twilight', 'Wunschstufe Dämmerung', 'Wanted speed at twilight', 'managed', @{ options = @('off') + $script:Speeds; icon = 'mdi:weather-sunset'; entity_category = 'config'; command_topic = "$base/set/speed_twilight" })
+        , @('select', 'speed_dark', 'Wunschstufe Nacht', 'Wanted speed at night', 'managed', @{ options = @('off') + $script:Speeds; icon = 'mdi:weather-night'; entity_category = 'config'; command_topic = "$base/set/speed_dark" })
+        , @('select', 'speed_quiet', 'Wunschstufe Ruhe', 'Wanted speed when quiet', 'managed', @{ options = @('off') + $script:Speeds; icon = 'mdi:sleep'; entity_category = 'config'; command_topic = "$base/set/speed_quiet" })
         , @('binary_sensor', 'power', 'Eingeschaltet', 'Power', $false, @{ device_class = 'power' })
         , @('binary_sensor', 'humidity_alarm', 'Feuchtealarm', 'Humidity alarm', $false, @{ device_class = 'problem' })
         , @('binary_sensor', 'filter_problem', 'Filter prüfen', 'Check filter', $false, @{ device_class = 'problem' })
@@ -655,9 +683,10 @@ function Get-AmbDiscovery {
     )
     $result = [ordered]@{}
     foreach ($entity in $entities) {
-        $platform, $key, $de, $en, $masterOnly, $extra = $entity
+        $platform, $key, $de, $en, $condition, $extra = $entity
+        $wanted = switch ([string]$condition) { 'True' { $master } 'master' { $isMaster } 'managed' { $managed } 'own' { $own } default { $true } }
         $topic = "$($config.discovery_prefix)/$platform/ambientika_$serial/$key/config"
-        if (($masterOnly -and -not $master) -or ($key -eq 'light_sensor_level' -and -not $Device.LightSensor)) { $result[$topic] = $null; continue }
+        if (-not $wanted -or ($key -eq 'light_sensor_level' -and -not $Device.LightSensor)) { $result[$topic] = $null; continue }
         $payload = [ordered]@{
             name = if ($german) { $de } else { $en }; unique_id = "ambientika_${serial}_$key"; device = $deviceInfo
             availability = if ($key -eq 'connection') { @($availability[0]) } else { $availability }; availability_mode = 'all'
@@ -673,6 +702,12 @@ function Get-AmbDiscovery {
     return $result
 }
 
+function Get-AmbAnnounceKey {
+    <# Everything that decides which entities a unit has. #>
+    param([hashtable]$State, [hashtable]$Device)
+    return "$($Device.Status.device_role)/$($Device.LightSensor)/$(Test-AmbManaged $State $Device.Serial)/$((Get-AmbUnitSetting $State $Device.Serial air_zone) -ne '')"
+}
+
 function Publish-AmbDiscovery {
     param([hashtable]$State, [hashtable]$Device)
     if ($null -eq $Device.Status -or -not $State.MqttOnline) { return }
@@ -681,12 +716,13 @@ function Publish-AmbDiscovery {
         $payload = if ($null -eq $entities[$topic]) { '' } else { $entities[$topic] | ConvertTo-Json -Depth 6 -Compress }
         Publish-Amb $State $topic $payload -Absolute
     }
-    $Device.Announced = "$($Device.Status.device_role)/$($Device.LightSensor)"
+    $Device.Announced = Get-AmbAnnounceKey $State $Device
 }
 
 function Publish-AmbAll {
     param([Parameter(Mandatory)][hashtable]$State)
     Publish-Amb $State 'bridge/status' 'online'
+    foreach ($zone in $State.ZoneConfig.zones) { Publish-AmbZone $State $zone -Announce }
     foreach ($device in $State.Devices.Values) {
         if ($null -eq $device.Status) { continue }
         Publish-AmbDiscovery $State $device
@@ -705,6 +741,11 @@ function Invoke-AmbMessage {
     # A retained command would be executed again after every restart.
     if ($Retain) { return }
     $prefix = [regex]::Escape($State.Config.base_topic)
+    if ($Topic -cmatch "^$prefix/zone_([a-z0-9]+)/set/program$") {
+        $id = $Matches[1]
+        try { Set-AmbZoneValue $State -ZoneId $id -Program $Payload } catch { Write-AmbLog $State "Zone ${id}: $Payload refused: $($_.Exception.Message)" warning }
+        return
+    }
     if ($Topic -notmatch "^$prefix/([0-9A-F]{12})/set/([a-z_]+)$") { return }
     $serial, $field = $Matches[1], $Matches[2]
     $device = $null
@@ -728,6 +769,7 @@ function Invoke-AmbMessage {
             }
             'reset_filter' { Reset-AmbFilter $State $device }
             'command_flag' { Set-AmbUnitSetting $State $serial @{ command_flag = $Payload } }
+            { $_ -like 'speed_*' } { Set-AmbZoneValue $State -Serial $serial -Period ($field -replace '^speed_') -Speed $Payload }
             default { Add-AmbCommand $State $device @{ $field = $Payload } }
         }
     }
@@ -826,6 +868,9 @@ function Receive-AmbAir {
             $air.since = if ($old -and $old.direction -eq $air.direction) { $old.since } else { $air.time }
             $State.Air[$air.zone] = $air
             $State.AirStatus = 'receiving'
+            if (-not $old -or $old.direction -ne $air.direction) {
+                foreach ($device in $State.Devices.Values) { if ((Get-AmbUnitSetting $State $device.Serial air_zone) -eq "$($air.zone)") { Publish-AmbState $State $device } }
+            }
         }
     }
 }
@@ -834,7 +879,7 @@ function Invoke-AmbWorker {
     <# Endless loop: MQTT in and out, collected commands, housekeeping. #>
     param([Parameter(Mandatory)][hashtable]$State, [scriptblock]$StopWhen = { $false })
     $client = $null
-    $nextConnect = $nextHealth = $nextWeather = [DateTime]::MinValue
+    $nextConnect = $nextHealth = $nextWeather = $nextZone = [DateTime]::MinValue
     $lastError = ''
     $sockets = Open-AmbAir $State
     try {
@@ -877,6 +922,7 @@ function Invoke-AmbWorker {
             try {
                 Receive-AmbAir $State $sockets
                 Invoke-AmbPending $State
+                if ($now -ge $nextZone) { $nextZone = $now.AddMilliseconds(500); Update-AmbZone $State }
                 if ($now -ge $nextHealth) { $nextHealth = $now.AddSeconds(5); Update-AmbHealth $State }
                 if ($now -ge $nextWeather) { $nextWeather = $now.AddMinutes(10); Update-AmbWeather $State }
             }
@@ -885,6 +931,7 @@ function Invoke-AmbWorker {
         }
     }
     finally {
+        Stop-AmbZone $State
         $State.MqttOnline = $false
         foreach ($socket in $sockets) { $socket.Dispose() }
         if ($client) {
@@ -947,6 +994,7 @@ function Get-AmbOverview {
         language     = $State.Config.language
         mqtt         = $State.MqttStatus
         dns          = $State.DnsStatus
+        control      = Get-AmbZoneOverview $State
         air          = @{ status = $State.AirStatus; zones = @($State.Air.Values) }
         raw_commands = [bool]$State.Config.enable_raw_commands
         flags        = @(Get-AmbCommandFlag)
@@ -958,6 +1006,8 @@ function Get-AmbOverview {
                     serial = $d.Serial; name = $d.Name; online = $d.Online; master = Test-AmbMaster $d; light_sensor = $d.LightSensor
                     follows = if (Test-AmbMaster $d) { '' } else { ((Get-AmbUnitSetting $State $d.Serial master) -replace '[^0-9A-Fa-f]', '').ToUpperInvariant() }
                     active_flag = Get-AmbCommandFlagFor $State $d
+                    native = @{ role = Get-AmbUnitSetting $State $d.Serial native_role; zone = Get-AmbUnitSetting $State $d.Serial native_zone; own = Get-AmbUnitSetting $State $d.Serial air_zone }
+                    managed = Test-AmbManaged $State $d.Serial
                     last_seen = $d.LastSeen.ToString('o'); state = if ($d.Status) { Get-AmbStatePayload $State $d } else { $null }
                 }
             })

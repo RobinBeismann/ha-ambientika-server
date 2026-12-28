@@ -1,0 +1,635 @@
+<#
+    Own zones: decides from the sensors of several rooms how the air has to flow and
+    moves the units with nothing but the modes intake, extraction and off. The rhythm
+    of the reversing fans comes from here as well, so the units need no native zones.
+#>
+Set-StrictMode -Version 3.0
+
+$script:Speeds = @('low', 'medium', 'high')
+$script:Periods = @('day', 'twilight', 'dark', 'quiet')
+$script:Programs = @('auto', 'pendulum', 'off', 'manual')
+$script:Reasons = @('starting', 'manual', 'off', 'pendulum', 'humidity', 'humidity_hot', 'humidity_pause', 'humid_outside', 'air_quality',
+    'heat_protection', 'cooling', 'dry', 'cold')
+$script:SettingDefaults = [ordered]@{
+    light_entity = 'sun.sun'; twilight_below = 0; dark_below = -6
+    outdoor_temperature_entity = ''; outdoor_humidity_entity = ''
+    half_cycle = 70; summer_temperature = 23; min_temperature = 16; house_id = 0
+}
+$script:ZoneDefaults = [ordered]@{
+    id = ''; name = ''; program = 'auto'; quiet_entities = @(); light_entity = ''; twilight_below = 0; dark_below = -6; boost = $true; cooling = $true; air_limit = 1000
+}
+$script:UnitDefaults = [ordered]@{ serial = ''; humidity_entities = @(); temperature_entity = ''; air_entity = ''; humidity_on = 65; humidity_off = 58 }
+$script:SpeedDefaults = [ordered]@{ day = 'medium'; twilight = 'low'; dark = 'low'; quiet = 'low' }
+
+function Get-AmbZoneOption {
+    param([Parameter(Mandatory)][ValidateSet('programs', 'reasons', 'periods')][string]$Name)
+    return [string[]]@{ programs = $script:Programs; reasons = $script:Reasons; periods = $script:Periods }[$Name]
+}
+
+#region configuration
+
+function ConvertTo-AmbEntity {
+    <# "sensor.x" or "weather.home#humidity". Sun and weather keep their values in attributes, so these are filled in. #>
+    param([AllowNull()][AllowEmptyString()][string]$Text, [string]$Attribute = '')
+    $clean = "$Text".Trim().ToLowerInvariant()
+    if (-not $clean) { return '' }
+    if ($clean -notmatch '^[a-z0-9_]+\.[a-z0-9_]+(#[a-z0-9_]+)?$') { throw "Invalid entity '$Text'" }
+    if ($clean -eq 'sun.sun') { return 'sun.sun#elevation' }
+    if ($clean -match '^weather\.[^#]+$' -and $Attribute) { return "$clean#$Attribute" }
+    return $clean
+}
+
+function ConvertTo-AmbEntityList {
+    param([AllowNull()][object]$Value)
+    return , [string[]]@(@($Value) -split '[,;\s]+' -ne '' | ForEach-Object { ConvertTo-AmbEntity $_ } | Select-Object -Unique)
+}
+
+function ConvertTo-AmbNumber {
+    param([AllowNull()][object]$Value, [double]$Min, [double]$Max, [string]$Name)
+    $number = 0.0
+    if (-not [double]::TryParse([string]::Format([cultureinfo]::InvariantCulture, '{0}', $Value), 'Float', [cultureinfo]::InvariantCulture, [ref]$number) -or
+        $number -lt $Min -or $number -gt $Max) { throw "$Name must be between $Min and $Max" }
+    return $number
+}
+
+function ConvertTo-AmbZoneConfig {
+    <# Complete and check settings and zones; everything behind this function can rely on all keys. #>
+    param([AllowNull()][System.Collections.IDictionary]$Data)
+    if ($null -eq $Data) { $Data = @{} }
+    $given = if ($Data['settings']) { $Data['settings'] } else { @{} }
+    $settings = @{}
+    foreach ($key in $script:SettingDefaults.Keys) { $settings[$key] = if ($null -ne $given[$key]) { $given[$key] } else { $script:SettingDefaults[$key] } }
+    $settings.light_entity = ConvertTo-AmbEntity $settings.light_entity
+    $settings.outdoor_temperature_entity = ConvertTo-AmbEntity $settings.outdoor_temperature_entity temperature
+    $settings.outdoor_humidity_entity = ConvertTo-AmbEntity $settings.outdoor_humidity_entity humidity
+    $settings.half_cycle = ConvertTo-AmbNumber $settings.half_cycle 50 300 'half_cycle'
+    $settings.summer_temperature = ConvertTo-AmbNumber $settings.summer_temperature 15 35 'summer_temperature'
+    $settings.min_temperature = ConvertTo-AmbNumber $settings.min_temperature 0 25 'min_temperature'
+    $settings.house_id = [long](ConvertTo-AmbNumber $settings.house_id 0 4294967295 'house_id')
+
+    $serials = [System.Collections.Generic.HashSet[string]]::new()
+    $ids = [System.Collections.Generic.HashSet[string]]::new()
+    $zones = foreach ($item in @($Data['zones'])) {
+        if ($null -eq $item) { continue }
+        $zone = @{}
+        foreach ($key in $script:ZoneDefaults.Keys) { $zone[$key] = if ($null -ne $item[$key]) { $item[$key] } else { $script:ZoneDefaults[$key] } }
+        $zone.name = ([string]$zone.name).Trim()
+        if (-not $zone.name -or $zone.name.Length -gt 60) { throw 'Every zone needs a name with up to 60 characters' }
+        if (-not $zone.id) { $zone.id = [guid]::NewGuid().ToString('N').Substring(0, 8) }
+        if ($zone.id -cnotmatch '^[a-z0-9]{1,16}$' -or -not $ids.Add($zone.id)) { throw "Invalid zone id '$($zone.id)'" }
+        if ($zone.program -cnotin $script:Programs) { throw "Invalid program '$($zone.program)'" }
+        $zone.quiet_entities = ConvertTo-AmbEntityList $zone.quiet_entities
+        $zone.light_entity = ConvertTo-AmbEntity $zone.light_entity
+        $zone.boost = [bool]$zone.boost
+        $zone.cooling = [bool]$zone.cooling
+        $zone.air_limit = ConvertTo-AmbNumber $zone.air_limit 400 5000 'air_limit'
+        foreach ($part in $settings, $zone) {
+            foreach ($key in 'twilight_below', 'dark_below') { $part[$key] = ConvertTo-AmbNumber $part[$key] -90 200000 $key }
+            if ($part.dark_below -gt $part.twilight_below) { throw 'The limit for dark must not be above the one for twilight' }
+        }
+        $zone.units = @(foreach ($entry in @($item['units'])) {
+                if ($null -eq $entry) { continue }
+                $unit = @{}
+                foreach ($key in $script:UnitDefaults.Keys) { $unit[$key] = if ($null -ne $entry[$key]) { $entry[$key] } else { $script:UnitDefaults[$key] } }
+                $unit.serial = ([string]$unit.serial -replace '[:\-]', '').ToUpperInvariant()
+                if ($unit.serial -notmatch '^[0-9A-F]{12}$') { throw "Invalid serial '$($unit.serial)'" }
+                if (-not $serials.Add($unit.serial)) { throw "$($unit.serial) is used twice" }
+                $unit.humidity_entities = ConvertTo-AmbEntityList $unit.humidity_entities
+                $unit.temperature_entity = ConvertTo-AmbEntity $unit.temperature_entity temperature
+                $unit.air_entity = ConvertTo-AmbEntity $unit.air_entity
+                foreach ($key in 'humidity_on', 'humidity_off') { $unit[$key] = ConvertTo-AmbNumber $unit[$key] 20 95 $key }
+                if ($unit.humidity_off -ge $unit.humidity_on) { throw 'Drying must end below the humidity at which it starts' }
+                $wanted = if ($entry['speeds']) { $entry['speeds'] } else { @{} }
+                $unit.speeds = @{}
+                foreach ($period in $script:Periods) {
+                    $speed = if ($wanted[$period]) { [string]$wanted[$period] } else { $script:SpeedDefaults[$period] }
+                    if ($speed -cnotin (@('off') + $script:Speeds)) { throw "Invalid fan speed '$speed'" }
+                    $unit.speeds[$period] = $speed
+                }
+                $unit
+            })
+        $zone
+    }
+    return @{ settings = $settings; zones = @($zones) }
+}
+
+function Import-AmbZone {
+    param([Parameter(Mandatory)][hashtable]$State)
+    $path = Join-Path $State.Config.data_path 'zones.json'
+    $data = $null
+    if (Test-Path -LiteralPath $path) {
+        try { $data = ConvertTo-AmbZoneConfig (Get-Content -LiteralPath $path -Raw | ConvertFrom-Json -AsHashtable) }
+        catch { Write-AmbLog $State "Zones could not be read: $($_.Exception.Message)" error }
+    }
+    if ($null -eq $data) { $data = ConvertTo-AmbZoneConfig $null }
+    # Outdoor sensors of the options stay valid until the web page names others.
+    foreach ($pair in @('outdoor_temperature_entity', 'weather_temperature_entity', 'temperature'), @('outdoor_humidity_entity', 'weather_humidity_entity', 'humidity')) {
+        if (-not $data.settings[$pair[0]]) {
+            try { $data.settings[$pair[0]] = ConvertTo-AmbEntity $State.Config[$pair[1]] $pair[2] } catch { Write-AmbLog $State $_.Exception.Message warning }
+        }
+    }
+    $State.ZoneConfig = $data
+}
+
+function Set-AmbZoneConfig {
+    <# Replace, save and announce the whole configuration. #>
+    param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][System.Collections.IDictionary]$Data)
+    $new = ConvertTo-AmbZoneConfig $Data
+    [System.Threading.Monitor]::Enter($State.SyncRoot)
+    try {
+        $old = $State.ZoneConfig
+        if (-not $new.settings.house_id) { $new.settings.house_id = $old.settings.house_id }
+        $path = Join-Path $State.Config.data_path 'zones.json'
+        $new | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath "$path.tmp"
+        Move-Item -LiteralPath "$path.tmp" -Destination $path -Force
+        $State.ZoneConfig = $new
+    }
+    finally { [System.Threading.Monitor]::Exit($State.SyncRoot) }
+    $State.ValuesNext = [DateTime]::MinValue
+    foreach ($zone in $old.zones) {
+        if ($zone.id -in @($new.zones | ForEach-Object { $_.id })) { continue }
+        foreach ($topic in (Get-AmbZoneDiscovery $State $zone).Keys) { Publish-Amb $State $topic '' -Absolute }
+        $null = $State.ZoneRun.Remove($zone.id)
+    }
+    # Units that are no longer controlled must not keep blowing in one direction.
+    $still = @($new.zones | Where-Object { $_.program -ne 'manual' } | ForEach-Object { $_.units } | ForEach-Object { $_.serial })
+    foreach ($zone in $old.zones) {
+        if ($zone.program -eq 'manual') { continue }
+        foreach ($unit in $zone.units) { if ($unit.serial -notin $still) { Set-AmbOwnRhythm $State $unit.serial } }
+    }
+    foreach ($zone in $new.zones) { Publish-AmbZone $State $zone -Announce }
+    foreach ($device in $State.Devices.Values) { Publish-AmbDiscovery $State $device; Publish-AmbState $State $device }
+}
+
+function Set-AmbZoneValue {
+    <# Change one value: the program of a zone, or the wanted speed of a unit for one period. #>
+    param([Parameter(Mandatory)][hashtable]$State, [string]$ZoneId, [string]$Program, [string]$Serial, [string]$Period, [string]$Speed)
+    $copy = $State.ZoneConfig | ConvertTo-Json -Depth 8 | ConvertFrom-Json -AsHashtable
+    foreach ($zone in $copy.zones) {
+        if ($ZoneId -and $zone.id -eq $ZoneId) { $zone.program = $Program; Set-AmbZoneConfig $State $copy; return }
+        foreach ($unit in $zone.units) {
+            if ($Serial -and $unit.serial -eq $Serial) { $unit.speeds[$Period] = $Speed; Set-AmbZoneConfig $State $copy; return }
+        }
+    }
+    throw 'unknown zone or unit'
+}
+
+function Get-AmbUnitZone {
+    <# The zone and the entry of a unit, or nothing. #>
+    param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][string]$Serial)
+    foreach ($zone in $State.ZoneConfig.zones) {
+        foreach ($unit in $zone.units) { if ($unit.serial -eq $Serial) { return @{ Zone = $zone; Unit = $unit } } }
+    }
+}
+
+function Test-AmbManaged {
+    param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][string]$Serial)
+    $found = Get-AmbUnitZone $State $Serial
+    return $null -ne $found -and $found.Zone.program -ne 'manual'
+}
+
+#endregion
+#region values from Home Assistant
+
+function Update-AmbValue {
+    <# Read all configured entities with one request. #>
+    param([Parameter(Mandatory)][hashtable]$State)
+    $c = $State.Config
+    $config = $State.ZoneConfig
+    if (-not $c.supervisor_token -or [DateTime]::UtcNow -lt $State.ValuesNext) { return }
+    $State.ValuesNext = [DateTime]::UtcNow.AddSeconds(9)
+    $names = @(
+        $config.settings.light_entity; $config.settings.outdoor_temperature_entity; $config.settings.outdoor_humidity_entity
+        foreach ($zone in $config.zones) {
+            $zone.light_entity; $zone.quiet_entities
+            foreach ($unit in $zone.units) { $unit.humidity_entities; $unit.temperature_entity; $unit.air_entity }
+        }
+    ) -ne '' | Select-Object -Unique
+    if (-not $names -or -not $config.zones.Count) { return }
+    # The names were checked by ConvertTo-AmbEntity, so they cannot break out of the template.
+    $parts = foreach ($name in $names) {
+        $entity, $attribute = $name -split '#'
+        if ($attribute) { "'$name': state_attr('$entity', '$attribute')" } else { "'$name': states('$entity')" }
+    }
+    try {
+        $answer = Invoke-RestMethod "$($c.supervisor_url)/core/api/template" -Method Post -ContentType 'application/json' -TimeoutSec 8 `
+            -Headers @{ Authorization = "Bearer $($c.supervisor_token)" } -Body (@{ template = "{{ {$($parts -join ', ')} | to_json }}" } | ConvertTo-Json)
+        $values = if ($answer -is [string]) { $answer | ConvertFrom-Json -AsHashtable } else { $answer | ConvertTo-Json -Depth 3 | ConvertFrom-Json -AsHashtable }
+        $State.Values = @{ Time = [DateTime]::UtcNow; Data = $values }
+        if ($State.ValuesError) { Write-AmbLog $State 'Sensors from Home Assistant available again'; $State.ValuesError = '' }
+    }
+    catch {
+        $text = $_.Exception.GetBaseException().Message
+        if ($text -ne $State.ValuesError) { Write-AmbLog $State "Sensors from Home Assistant not available: $text" warning; $State.ValuesError = $text }
+    }
+}
+
+function Get-AmbValue {
+    <# Raw state, or nothing when the entity is missing, unavailable or older than 5 minutes. #>
+    param([Parameter(Mandatory)][hashtable]$State, [AllowNull()][AllowEmptyString()][string]$Entity)
+    if (-not $Entity -or $null -eq $State.Values -or ([DateTime]::UtcNow - $State.Values.Time).TotalMinutes -gt 5) { return }
+    $value = $State.Values.Data[$Entity]
+    if ($null -eq $value -or "$value" -in '', 'unknown', 'unavailable', 'none') { return }
+    return $value
+}
+
+function Get-AmbNumber {
+    param([Parameter(Mandatory)][hashtable]$State, [AllowNull()][AllowEmptyString()][string]$Entity)
+    $value = Get-AmbValue $State $Entity
+    $number = 0.0
+    if ($null -ne $value -and [double]::TryParse([string]::Format([cultureinfo]::InvariantCulture, '{0}', $value), 'Float', [cultureinfo]::InvariantCulture, [ref]$number)) { return $number }
+}
+
+function Get-AmbLight {
+    <# day, twilight or dark from the height of the sun, a brightness, or an on/off sensor. Nothing without a value. #>
+    param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][hashtable]$Zone)
+    $source = if ($Zone.light_entity) { $Zone } else { $State.ZoneConfig.settings }
+    $value = Get-AmbValue $State $source.light_entity
+    if ($null -eq $value) { return }
+    if ("$value" -in 'on', 'true') { return 'day' }
+    if ("$value" -in 'off', 'false') { return 'dark' }
+    if ("$value" -cin 'day', 'twilight', 'dark') { return "$value" }
+    $number = Get-AmbNumber $State $source.light_entity
+    if ($null -eq $number) { return }
+    if ($number -lt $source.dark_below) { return 'dark' }
+    if ($number -lt $source.twilight_below) { return 'twilight' }
+    return 'day'
+}
+
+function Get-AmbAir {
+    <# Latest broadcast of a unit that has its own zone number. #>
+    param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][string]$Serial)
+    $number = Get-AmbUnitSetting $State $Serial air_zone
+    if ($number -eq '') { return }
+    $air = $State.Air[[int]$number]
+    if ($null -eq $air -or ([DateTime]::UtcNow - $air.time).TotalSeconds -gt 90) { return }
+    return $air
+}
+
+function Update-AmbOwnValue {
+    <#
+        The sensors of a unit sit in the air stream. Only air that leaves the room tells
+        something about the room; fresh air from outside would look like a dry or wet room.
+    #>
+    param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][hashtable]$Device)
+    $s = $Device.Status
+    if (-not $s.humidity) { return }
+    $air = Get-AmbAir $State $Device.Serial
+    $now = [DateTime]::UtcNow
+    $good = if ($air) { $air.direction -eq 'extraction' -and ($now - $air.since).TotalSeconds -ge 15 }
+    else { $s.operating_mode -eq 'extraction' -and $Device.Target -and ($now - $Device.Target.At).TotalSeconds -ge 25 }
+    if ($s.operating_mode -eq 'off' -or $null -eq $Device.Room) { $good = $true }
+    if ($good) { $Device.Room = @{ humidity = [double]$s.humidity; temperature = [double]$s.temperature; air_quality = $s.air_quality; time = $now } }
+}
+
+function Get-AmbRoom {
+    <# Values of the room of one unit: Home Assistant first, otherwise the sensors of the unit. #>
+    param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][hashtable]$Unit)
+    $device = $null
+    $null = $State.Devices.TryGetValue($Unit.serial, [ref]$device)
+    $own = if ($device -and $device.Room -and ([DateTime]::UtcNow - $device.LastSeen).TotalMinutes -lt 10) { $device.Room } else { $null }
+    $humidity = @(foreach ($entity in $Unit.humidity_entities) { Get-AmbNumber $State $entity }) | Where-Object { $_ -gt 0 -and $_ -le 100 } | Measure-Object -Maximum
+    $temperature = Get-AmbNumber $State $Unit.temperature_entity
+    $room = @{
+        serial = $Unit.serial; humidity_on = $Unit.humidity_on; humidity_off = $Unit.humidity_off
+        humidity = $null; temperature = $null; absolute = $null; air = $null; source = 'none'
+    }
+    if ($humidity.Count) { $room.humidity = [double]$humidity.Maximum; $room.source = 'home_assistant' }
+    elseif ($own) { $room.humidity = $own.humidity; $room.source = 'unit' }
+    $room.temperature = if ($null -ne $temperature) { $temperature } elseif ($own) { $own.temperature } else { $null }
+    if ($null -ne $room.humidity -and $null -ne $room.temperature) { $room.absolute = Get-AmbAbsoluteHumidity $room.temperature $room.humidity }
+    $room.air = Get-AmbNumber $State $Unit.air_entity
+    # Without a CO2 sensor the unit only knows levels; "poor" and "bad" count as above every limit.
+    if ($null -eq $room.air -and $own -and $own.air_quality -in 'poor', 'bad') { $room.air = 99999 }
+    return $room
+}
+
+#endregion
+#region decision
+
+function Get-AmbZoneDecision {
+    <#
+        What the air of a zone has to do. Pure function apart from Memory, which keeps
+        everything that needs hysteresis. Result: pattern off, pendulum or flow, the
+        reason, the units that blow out (flow) and whether the speed is raised or limited.
+    #>
+    param(
+        [Parameter(Mandatory)][hashtable]$Zone, [Parameter(Mandatory)][hashtable]$Settings,
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Rooms, [Parameter(Mandatory)][hashtable]$Outdoor,
+        [Parameter(Mandatory)][hashtable]$Memory, [Parameter(Mandatory)][DateTime]$Now
+    )
+    foreach ($key in 'humid', 'air', 'flags') { if (-not $Memory.ContainsKey($key)) { $Memory[$key] = @{} } }
+    foreach ($key in 'extract', 'since', 'humid_since', 'pause_until') { if (-not $Memory.ContainsKey($key)) { $Memory[$key] = $null } }
+    $flags = $Memory.flags
+    $answer = { param($pattern, $reason, $speed = 'wish') $Memory.extract = $null; @{ pattern = $pattern; reason = $reason; extract = @(); speed = $speed } }
+    $toggle = { param($store, $name, $start, $stop) if ($start) { $store[$name] = $true } elseif ($stop) { $store[$name] = $false }; [bool]$store[$name] }
+
+    if ($Zone.program -in 'off', 'manual') { return & $answer $Zone.program $Zone.program }
+    if ($Zone.program -eq 'pendulum') { return & $answer pendulum pendulum }
+
+    # Rooms that need something
+    $wet = @(foreach ($room in $Rooms) {
+            if ($null -eq $room.humidity) { $Memory.humid[$room.serial] = $false; continue }
+            if (& $toggle $Memory.humid $room.serial ($room.humidity -ge $room.humidity_on) ($room.humidity -lt $room.humidity_off)) { $room }
+        })
+    $humid = @($wet | Where-Object { $null -eq $Outdoor.absolute -or $null -eq $_.absolute -or $Outdoor.absolute -le $_.absolute - 0.5 })
+    $stale = @(foreach ($room in $Rooms) {
+            if (& $toggle $Memory.air $room.serial ($null -ne $room.air -and $room.air -ge $Zone.air_limit) ($null -eq $room.air -or $room.air -lt $Zone.air_limit * 0.8)) { $room }
+        })
+    $temperatures = @($Rooms | Where-Object { $null -ne $_.temperature } | ForEach-Object { $_.temperature })
+    $inside = if ($temperatures.Count) { ($temperatures | Measure-Object -Average).Average } else { $null }
+    $known = $null -ne $inside -and $null -ne $Outdoor.temperature
+    $summer = $Settings.summer_temperature
+    $hot = & $toggle $flags hot ($known -and $inside -ge $summer -and $Outdoor.temperature -ge $inside + 1) (-not $known -or $inside -lt $summer - 1 -or $Outdoor.temperature -lt $inside)
+    $cooling = & $toggle $flags cooling ($Zone.cooling -and $known -and $inside -ge $summer + 1 -and $Outdoor.temperature -le $inside - 2) `
+        (-not $Zone.cooling -or -not $known -or $inside -lt $summer -or $Outdoor.temperature -gt $inside - 1)
+
+    # Warm air from outside only when a room really needs it, and then through the heat exchanger.
+    if ($hot) {
+        if ($humid.Count) { return & $answer pendulum humidity_hot boost }
+        if ($stale.Count) { return & $answer pendulum air_quality boost }
+        return & $answer off heat_protection
+    }
+
+    # One way flow: which units blow out?
+    $extract = $null
+    $reason = ''
+    if (-not $humid.Count) { $Memory.humid_since = $null }
+    elseif ($null -eq $Memory.humid_since) { $Memory.humid_since = $Now }
+    if ($humid.Count -and ($Now - $Memory.humid_since).TotalMinutes -ge 120) {
+        # Something keeps the air humid. A pause also lets the sensors of the units see the other rooms again.
+        $Memory.pause_until = $Now.AddMinutes(30)
+        $Memory.humid_since = $null
+    }
+    if ($humid.Count) {
+        if ($null -ne $Memory.pause_until -and $Now -lt $Memory.pause_until) { $Memory.humid_since = $null; return & $answer pendulum humidity_pause boost }
+        $reason = 'humidity'
+        if ($humid.Count -lt $Rooms.Count -or $Rooms.Count -eq 1) { $extract = @($humid | ForEach-Object { $_.serial }) }
+        else {
+            # All rooms are humid: the driest one takes in the air. It only changes with a clear difference.
+            $driest = $Rooms | Sort-Object { $_.humidity } | Select-Object -First 1
+            if ($null -ne $Memory.extract) {
+                $before = @($Rooms | Where-Object { $_.serial -notin $Memory.extract })
+                if ($before.Count -eq 1 -and $before[0].humidity - $driest.humidity -lt 5) { $driest = $before[0] }
+            }
+            $extract = @($Rooms | Where-Object { $_.serial -ne $driest.serial } | ForEach-Object { $_.serial })
+        }
+    }
+    elseif ($stale.Count) { return & $answer pendulum air_quality boost }
+    elseif ($cooling) {
+        # Cool air into the warmest rooms, without the heat exchanger.
+        $reason = 'cooling'
+        $order = @($Rooms | Sort-Object { if ($null -eq $_.temperature) { -99 } else { $_.temperature } } -Descending)
+        $extract = @($order | Select-Object -Skip ([Math]::Ceiling($order.Count / 2)) | ForEach-Object { $_.serial })
+        if ($null -ne $Memory.extract -and $Memory.extract.Count -eq $extract.Count) { $extract = $Memory.extract }
+    }
+    if ($null -ne $extract) {
+        $extract = @($extract | Sort-Object)
+        # A direction lasts at least 10 minutes, as long as one of the rooms it dries still needs it.
+        $needed = $null -ne $Memory.extract -and @($humid | Where-Object { $_.serial -in $Memory.extract }).Count
+        if ($needed -and ($Now - $Memory.since).TotalMinutes -lt 10) { $extract = $Memory.extract }
+        # Do not cool down a cold room with air that skips the heat exchanger.
+        $coldest = $Rooms | Where-Object { $_.serial -notin $extract -and $null -ne $_.temperature } | ForEach-Object { $_.temperature } | Measure-Object -Minimum
+        $limit = $Settings.min_temperature
+        if (& $toggle $flags cold ($coldest.Count -and $coldest.Minimum -lt $limit) (-not $coldest.Count -or $coldest.Minimum -ge $limit + 1)) { return & $answer pendulum cold boost }
+        if ($null -eq $Memory.extract -or ($Memory.extract -join ',') -ne ($extract -join ',')) { $Memory.since = $Now; $Memory.extract = $extract }
+        return @{ pattern = 'flow'; reason = $reason; extract = $extract; speed = $(if ($reason -eq 'humidity') { 'boost' } else { 'wish' }) }
+    }
+
+    if ($wet.Count) { return & $answer pendulum humid_outside low }
+    $values = @($Rooms | Where-Object { $null -ne $_.humidity } | ForEach-Object { $_.humidity })
+    $lowest = if ($values.Count) { ($values | Measure-Object -Minimum).Minimum } else { 50 }
+    if (& $toggle $flags dry ($lowest -lt 35) ($lowest -ge 38)) { return & $answer pendulum dry low }
+    return & $answer pendulum pendulum
+}
+
+function Get-AmbUnitTarget {
+    <# Mode and speed of one unit at this moment. #>
+    param(
+        [Parameter(Mandatory)][hashtable]$Decision, [Parameter(Mandatory)][hashtable]$Zone, [Parameter(Mandatory)][hashtable]$Unit,
+        [Parameter(Mandatory)][int]$Index, [Parameter(Mandatory)][string]$Period, [Parameter(Mandatory)][double]$HalfCycle, [Parameter(Mandatory)][DateTime]$Now
+    )
+    $speed = $Unit.speeds[$Period]
+    if ($Decision.pattern -eq 'off' -or $speed -eq 'off') { return @{ Mode = 'off'; Speed = 'low' } }
+    if ($Decision.speed -eq 'low') { $speed = 'low' }
+    # Louder than wanted only by day.
+    elseif ($Decision.speed -eq 'boost' -and $Zone.boost -and $Period -eq 'day') { $speed = $script:Speeds[[Math]::Min(2, [array]::IndexOf($script:Speeds, $speed) + 1)] }
+    if ($Decision.pattern -eq 'flow') { return @{ Mode = $(if ($Unit.serial -in $Decision.extract) { 'extraction' } else { 'intake' }); Speed = $speed } }
+    # The rhythm follows the clock, so it stays the same after a restart and in all units.
+    $half = [long][Math]::Floor(($Now - [DateTime]::UnixEpoch).TotalSeconds / $HalfCycle)
+    return @{ Mode = $(if (($half + $Index) % 2) { 'extraction' } else { 'intake' }); Speed = $speed }
+}
+
+#endregion
+#region units
+
+function Get-AmbHouseId {
+    <# Number of the house, needed to set up a unit. The units themselves broadcast it. #>
+    param([Parameter(Mandatory)][hashtable]$State)
+    $settings = $State.ZoneConfig.settings
+    if ($settings.house_id) { return $settings.house_id }
+    $seen = @($State.Air.Values | Group-Object { $_.house_id } | Sort-Object Count -Descending)
+    if (-not $seen.Count) { return 0 }
+    $settings.house_id = [long]$seen[0].Name
+    Set-AmbZoneConfig $State ($State.ZoneConfig | ConvertTo-Json -Depth 8 | ConvertFrom-Json -AsHashtable)
+    Write-AmbLog $State "House number $($settings.house_id) found"
+    return $settings.house_id
+}
+
+function Set-AmbStandalone {
+    <# Take a unit out of its native zone: master of a zone number that nobody else uses. Beeps once. #>
+    param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][hashtable]$Device)
+    $now = [DateTime]::UtcNow
+    # First listen for a moment, to know the house and all zones in use.
+    if (($now - $State.Started).TotalSeconds -lt $State.Config.setup_delay -or $now -lt $Device.SetupNext) { return }
+    $Device.SetupNext = $now.AddMinutes(5)
+    $house = Get-AmbHouseId $State
+    if (-not $house) { Write-AmbLog $State "$($Device.Name): cannot leave its native zone, the house number is not known yet (no broadcast received)" warning; return }
+    $number = Get-AmbUnitSetting $State $Device.Serial air_zone
+    if ($number -eq '') {
+        $used = @($State.Air.Keys) + @($State.Settings.Values | Where-Object { $_.ContainsKey('air_zone') -and $_.air_zone -ne '' } | ForEach-Object { [int]$_.air_zone })
+        $free = @(15..0 | Where-Object { $_ -notin $used })
+        if (-not $free.Count) { Write-AmbLog $State "$($Device.Name): all 16 zone numbers are in use" warning; return }
+        $number = $free[0]
+        $values = @{ air_zone = "$number" }
+        if (-not (Get-AmbUnitSetting $State $Device.Serial native_role)) { $values.native_role = [string]$Device.Status.device_role; $values.native_zone = Get-AmbUnitSetting $State $Device.Serial zone }
+        Set-AmbUnitSetting $State $Device.Serial $values
+    }
+    Send-AmbFrame $State $Device (New-AmbSetup -Serial $Device.Serial -Header $Device.Header -Zone ([int]$number) -HouseId $house)
+    $Device.Target = $null
+    Write-AmbLog $State "$($Device.Name): now works on its own (zone number $number, house $house)"
+}
+
+function Restore-AmbNative {
+    <# Back into a zone of the manufacturer. #>
+    param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][hashtable]$Device, [Parameter(Mandatory)][string]$Role, [Parameter(Mandatory)][string]$Zone)
+    if (Test-AmbManaged $State $Device.Serial) { throw 'Remove the unit from its zone first, or set the zone to manual' }
+    if ($Zone -notmatch '^([0-9]|1[0-5])$') { throw 'The native zone is a number from 0 to 15' }
+    $house = Get-AmbHouseId $State
+    if (-not $house) { throw 'The house number is not known yet' }
+    Send-AmbFrame $State $Device (New-AmbSetup -Serial $Device.Serial -Header $Device.Header -Zone ([int]$Zone) -HouseId $house -Role $Role)
+    Set-AmbUnitSetting $State $Device.Serial @{ air_zone = ''; native_role = ''; native_zone = '' }
+    Write-AmbLog $State "$($Device.Name): back in native zone $Zone as $Role"
+}
+
+function Send-AmbTarget {
+    <# Send a target once, and again when the unit does not take it over. #>
+    param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][hashtable]$Device, [Parameter(Mandatory)][hashtable]$Target, [Parameter(Mandatory)][DateTime]$Now, [switch]$Always)
+    $s = $Device.Status
+    $reached = -not $Always -and $s.operating_mode -eq $Target.Mode -and ($Target.Mode -eq 'off' -or $s.fan_speed -eq $Target.Speed)
+    $last = $Device.Target
+    $same = $last -and $last.Mode -eq $Target.Mode -and $last.Speed -eq $Target.Speed
+    if ($reached) {
+        if (-not $same) { $Device.Target = @{ Mode = $Target.Mode; Speed = $Target.Speed; At = $Now; Tries = 0 } }
+        elseif ($last.Tries) { $last.Tries = 0 }
+        return
+    }
+    $tries = if ($same) { $last.Tries } else { 0 }
+    if ($same -and ($Now - $last.At).TotalSeconds -lt [Math]::Min(300, 10 * [Math]::Pow(2, $tries - 1))) { return }
+    $Device.Target = @{ Mode = $Target.Mode; Speed = $Target.Speed; At = $Now; Tries = $tries + 1 }
+    if ($tries -eq 3) { Write-AmbLog $State "$($Device.Name) does not take over $($Target.Mode)/$($Target.Speed)" warning }
+    $frame = New-AmbModeCommand -Serial $Device.Serial -Header $Device.Header -Flag (Get-AmbCommandFlagFor $State $Device) `
+        -OperatingMode $Target.Mode -FanSpeed $Target.Speed -HumidityLevel moist -LightSensorLevel off
+    Send-AmbFrame $State $Device $frame
+}
+
+function Update-AmbZone {
+    <# One step for all zones; called every second or more often. #>
+    param([Parameter(Mandatory)][hashtable]$State, [DateTime]$Now = [DateTime]::UtcNow)
+    $config = $State.ZoneConfig
+    $settings = $config.settings
+    $outdoor = @{ temperature = Get-AmbNumber $State $settings.outdoor_temperature_entity; humidity = Get-AmbNumber $State $settings.outdoor_humidity_entity; absolute = $null }
+    if ($null -ne $outdoor.temperature -and $null -ne $outdoor.humidity) { $outdoor.absolute = Get-AmbAbsoluteHumidity $outdoor.temperature $outdoor.humidity }
+    $State.Outdoor = $outdoor
+    foreach ($zone in $config.zones) {
+        if (-not $State.ZoneRun[$zone.id]) { $State.ZoneRun[$zone.id] = @{ Memory = @{}; Light = 'day'; LightNew = $null; LightSince = $Now; Quiet = $false; Reason = 'starting'; Period = 'day'; Rooms = @(); Shown = '' } }
+        $run = $State.ZoneRun[$zone.id]
+        $light = Get-AmbLight $State $zone
+        # A cloud or a lamp must not change the speed for a few seconds.
+        if ($light -ne $run.LightNew) { $first = $null -eq $run.LightNew; $run.LightNew = $light; $run.LightSince = $Now; if ($first -and $light) { $run.Light = $light } }
+        elseif ($light -and $light -ne $run.Light -and ($Now - $run.LightSince).TotalSeconds -ge 60) { $run.Light = $light }
+        $run.Quiet = [bool]@($zone.quiet_entities | Where-Object { "$(Get-AmbValue $State $_)" -in 'on', 'true', 'home', 'occupied', 'detected', '1' }).Count
+        $run.Period = if ($run.Quiet) { 'quiet' } else { $run.Light }
+        $run.Rooms = @(foreach ($unit in $zone.units) { Get-AmbRoom $State $unit })
+        $decision = Get-AmbZoneDecision -Zone $zone -Settings $settings -Rooms $run.Rooms -Outdoor $outdoor -Memory $run.Memory -Now $Now
+        if ($run.Reason -ne $decision.reason) {
+            $out = @($decision.extract | ForEach-Object { Get-AmbUnitName $State $_ }) -join ', '
+            Write-AmbLog $State "Zone $($zone.name): $($decision.reason)$(if ($out) { ", out: $out" })"
+            $run.Reason = $decision.reason
+        }
+        if ($zone.program -ne 'manual') {
+            for ($i = 0; $i -lt $zone.units.Count; $i++) {
+                $unit = $zone.units[$i]
+                $device = $null
+                if (-not $State.Devices.TryGetValue($unit.serial, [ref]$device) -or -not $device.Online -or $null -eq $device.Status) { continue }
+                try {
+                    if ((Get-AmbUnitSetting $State $unit.serial air_zone) -eq '' -or -not (Test-AmbMaster $device)) { Set-AmbStandalone $State $device; continue }
+                    Send-AmbTarget $State $device (Get-AmbUnitTarget -Decision $decision -Zone $zone -Unit $unit -Index $i -Period $run.Period -HalfCycle $settings.half_cycle -Now $Now) $Now
+                }
+                catch { Write-AmbLog $State "Zone $($zone.name): $($_.Exception.Message)" warning }
+            }
+        }
+        Publish-AmbZone $State $zone
+    }
+}
+
+function Set-AmbOwnRhythm {
+    <# Let a unit reverse on its own, instead of blowing in one direction until somebody notices. #>
+    param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][string]$Serial)
+    $device = $null
+    if (-not $State.Devices.TryGetValue($Serial, [ref]$device) -or -not $device.Online -or -not (Test-AmbMaster $device)) { return }
+    # The last status can be older than the last command.
+    if ($device.Status.operating_mode -notin 'intake', 'extraction' -and ($null -eq $device.Target -or $device.Target.Mode -notin 'intake', 'extraction')) { return }
+    $speed = if ($device.Status.fan_speed -in $script:Speeds) { $device.Status.fan_speed } else { 'low' }
+    try { Send-AmbTarget $State $device @{ Mode = 'heat_recovery'; Speed = $speed } ([DateTime]::UtcNow) -Always } catch { $null = $_ }
+}
+
+function Stop-AmbZone {
+    <# The app ends: hand over all units. #>
+    param([Parameter(Mandatory)][hashtable]$State)
+    foreach ($zone in $State.ZoneConfig.zones) {
+        if ($zone.program -ne 'manual') { foreach ($unit in $zone.units) { Set-AmbOwnRhythm $State $unit.serial } }
+    }
+}
+
+#endregion
+#region Home Assistant
+
+function Get-AmbZonePayload {
+    param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][hashtable]$Zone)
+    $run = $State.ZoneRun[$Zone.id]
+    return [ordered]@{
+        program = $Zone.program
+        reason  = if ($run) { $run.Reason } else { 'starting' }
+        light   = if ($run) { $run.Light } else { 'day' }
+        quiet   = if ($run -and $run.Quiet) { 'ON' } else { 'OFF' }
+    }
+}
+
+function Get-AmbZoneDiscovery {
+    param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][hashtable]$Zone)
+    $c = $State.Config
+    $german = $c.language -eq 'de'
+    $key = "zone_$($Zone.id)"
+    $base = "$($c.base_topic)/$key"
+    $result = [ordered]@{}
+    foreach ($entity in @(
+            , @('select', 'program', 'Programm', 'Program', @{ options = $script:Programs; icon = 'mdi:hvac'; command_topic = "$base/set/program" })
+            , @('sensor', 'reason', 'Aktueller Betrieb', 'Current operation', @{ device_class = 'enum'; options = $script:Reasons; icon = 'mdi:information-outline' })
+            , @('sensor', 'light', 'Tageszeit', 'Time of day', @{ device_class = 'enum'; options = @('day', 'twilight', 'dark'); icon = 'mdi:theme-light-dark' })
+            , @('binary_sensor', 'quiet', 'Ruhe', 'Quiet', @{ icon = 'mdi:sleep' })
+        )) {
+        $platform, $name, $de, $en, $extra = $entity
+        $payload = [ordered]@{
+            name = if ($german) { $de } else { $en }; unique_id = "ambientika_${key}_$name"; state_topic = "$base/state"; value_template = "{{ value_json.$name }}"
+            device = @{ identifiers = @("ambientika_$key"); name = $(if ($german) { "Lüftungszone $($Zone.name)" } else { "Ventilation zone $($Zone.name)" }); manufacturer = 'Ambientika Server' }
+            availability_topic = "$($c.base_topic)/bridge/status"
+        }
+        foreach ($item in $extra.Keys) { $payload[$item] = $extra[$item] }
+        $result["$($c.discovery_prefix)/$platform/ambientika_$key/$name/config"] = $payload
+    }
+    return $result
+}
+
+function Publish-AmbZone {
+    param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][hashtable]$Zone, [switch]$Announce)
+    if (-not $State.MqttOnline) { return }
+    if ($Announce) {
+        $entities = Get-AmbZoneDiscovery $State $Zone
+        foreach ($topic in $entities.Keys) { Publish-Amb $State $topic ($entities[$topic] | ConvertTo-Json -Depth 6 -Compress) -Absolute }
+    }
+    $json = Get-AmbZonePayload $State $Zone | ConvertTo-Json -Compress
+    $run = $State.ZoneRun[$Zone.id]
+    if (-not $Announce -and $run -and $run.Shown -eq $json) { return }
+    if ($run) { $run.Shown = $json }
+    Publish-Amb $State "zone_$($Zone.id)/state" $json
+}
+
+function Get-AmbEntityList {
+    <# Entities for the input fields of the web page. #>
+    param([Parameter(Mandatory)][hashtable]$State)
+    $c = $State.Config
+    if (-not $c.supervisor_token) { return , @() }
+    $template = "{% set ns = namespace(l=[]) %}{% for s in states if s.domain in ['sensor', 'binary_sensor', 'input_boolean', 'input_number', 'input_select', 'person', 'weather', 'sun', 'switch', 'schedule'] %}" +
+    "{% set ns.l = ns.l + [[s.entity_id, s.name, s.attributes.device_class | default('', true)]] %}{% endfor %}{{ ns.l | to_json }}"
+    $answer = Invoke-RestMethod "$($c.supervisor_url)/core/api/template" -Method Post -ContentType 'application/json' -TimeoutSec 15 `
+        -Headers @{ Authorization = "Bearer $($c.supervisor_token)" } -Body (@{ template = $template } | ConvertTo-Json)
+    return , @(if ($answer -is [string]) { $answer | ConvertFrom-Json -NoEnumerate } else { $answer })
+}
+
+function Get-AmbZoneOverview {
+    param([Parameter(Mandatory)][hashtable]$State)
+    return @{
+        settings = $State.ZoneConfig.settings
+        outdoor  = $State.Outdoor
+        error    = $State.ValuesError
+        zones    = @(foreach ($zone in $State.ZoneConfig.zones) {
+                $run = $State.ZoneRun[$zone.id]
+                $zone + @{ state = Get-AmbZonePayload $State $zone; period = $(if ($run) { $run.Period } else { 'day' }); rooms = [object[]]@(if ($run) { $run.Rooms }) }
+            })
+    }
+}
+
+#endregion
+
+Export-ModuleMember -Function *-Amb*
