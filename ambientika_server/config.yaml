@@ -1,5 +1,5 @@
 name: Ambientika Server
-version: "0.3.1"
+version: "0.4.0"
 slug: ambientika_server
 description: Local control server for Südwind Ambientika Smart ventilation units
 url: https://github.com/RobinBeismann/ha-ambientika-server
@@ -35,7 +35,8 @@ schema:
   silent_commands: bool
   devices:
     - serial: match(^([0-9A-Fa-f]{2}[:-]?){5}[0-9A-Fa-f]{2}$)
-      name: str
+      name: str?
+      master: match(^([0-9A-Fa-f]{2}[:-]?){5}[0-9A-Fa-f]{2}$)?
   dns_enabled: bool
   dns_redirect_ip: match(^([0-9]{1,3}\.){3}[0-9]{1,3}$)?
   dns_upstream: match(^([0-9]{1,3}\.){3}[0-9]{1,3}(:[0-9]+)?$)?

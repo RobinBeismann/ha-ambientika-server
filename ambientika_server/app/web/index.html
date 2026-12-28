@@ -2,17 +2,23 @@
 <html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Ambientika Server</title>
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#f4f6f7,#111719);--card:light-dark(#fff,#1b2327);--text:light-dark(#1c2529,#e4eaec);--dim:light-dark(#5b6a71,#98a8af);--line:light-dark(#d9e0e3,#2d383d);--accent:light-dark(#0b6e78,#54c1cb);--bad:light-dark(#b3372c,#f0887c)}
+:root{color-scheme:light dark;--bg:light-dark(#f4f6f7,#111719);--card:light-dark(#fff,#1b2327);--text:light-dark(#1c2529,#e4eaec);--dim:light-dark(#5b6a71,#98a8af);--line:light-dark(#d9e0e3,#2d383d);--accent:light-dark(#0b6e78,#54c1cb);--on:light-dark(#fff,#0d1719);--bad:light-dark(#b3372c,#f0887c)}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 system-ui,sans-serif}
-main{max-width:1100px;margin:auto;padding:20px 16px 48px}header{display:flex;flex-wrap:wrap;gap:4px 16px;align-items:baseline;margin-bottom:16px}
-h1{font-size:1.35rem;margin:0}h2{font-size:1.05rem;margin:0}.dim{color:var(--dim);font-size:.875rem}.bad{color:var(--bad)}
-#units{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:14px}
-article{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
-dl{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;margin:10px 0;font-size:.9rem}dt{color:var(--dim)}dd{margin:0}
-label{display:grid;gap:3px;font-size:.875rem;color:var(--dim);margin-top:10px}
-select,button{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:8px 10px;min-height:40px}
-button{cursor:pointer}button:hover{border-color:var(--accent)}:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.row{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}details{margin-top:12px}summary{cursor:pointer;color:var(--accent);padding:4px 0}
+main{max-width:1180px;margin:auto;padding:20px 16px 72px}header{display:flex;flex-wrap:wrap;gap:4px 16px;align-items:baseline;margin-bottom:16px}
+h1{font-size:1.35rem;margin:0}h2{font-size:1.1rem;margin:0}h3{font-size:.95rem;margin:14px 0 0}.dim{color:var(--dim);font-size:.875rem}.bad{color:var(--bad)}
+#units{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,400px),1fr));gap:14px;align-items:start}
+article{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;min-width:0}
+.top{display:flex;justify-content:space-between;gap:12px;align-items:center}
+.top button{flex:none}
+.field{margin-top:12px}.field>span,label{font-size:.875rem;color:var(--dim)}label{display:grid;gap:4px;margin-top:12px}
+select,button,input{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:8px 10px;min-height:42px;min-width:0}
+button{cursor:pointer}button:hover:not(:disabled){border-color:var(--accent)}button:disabled{cursor:default;opacity:.45}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:6px;margin-top:4px}.on{background:var(--accent);border-color:var(--accent);color:var(--on)}.on:disabled{opacity:.6}
+.row{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.row input{flex:1}
+.scroll{overflow-x:auto;margin-top:14px}table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{text-align:left;padding:5px 12px 5px 0;border-top:1px solid var(--line);vertical-align:top}
+thead td{border-top:0}thead th{border-top:0;font-weight:600}thead small{display:block;font-weight:400;color:var(--dim)}thead small.bad{color:var(--bad)}tbody th{font-weight:400;color:var(--dim);white-space:nowrap}
+details{margin-top:14px}summary{cursor:pointer;color:var(--accent);padding:4px 0}
 pre{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;overflow:auto;max-height:340px;font-size:.8rem}
 #msg{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);background:var(--text);color:var(--bg);border-radius:8px;padding:9px 14px;max-width:90vw}#msg:empty{display:none}
 </style></head><body><main>
@@ -21,22 +27,61 @@ pre{background:var(--card);border:1px solid var(--line);border-radius:10px;paddi
 <details><summary id="logTitle"></summary><pre id="log"></pre></details>
 <div id="msg" role="status"></div></main>
 <script>
-const T={de:{none:'Noch kein Lüfter verbunden. Leite app.ambientika.eu per DNS auf diesen Server um und schalte den Lüfter kurz stromlos.',mode:'Betriebsart',flag:'Befehlskennung',active:'aktiv',log:'Protokoll',offline:'nicht verbunden',online:'verbunden',slave:'folgt seinem Master',temp:'Temperatur',hum:'Luftfeuchtigkeit',filter:'Filter',fw:'Firmware',test:'Piep-Test',testHelp:'Sendet den aktuellen Zustand erneut, jeweils mit einer anderen Kennung. Wähle danach oben die Kennung, bei der es still bleibt.',reset:'Filterstatus zurücksetzen',sent:'Gesendet',lost:'Server nicht erreichbar'},
-en:{none:'No unit connected yet. Redirect app.ambientika.eu to this server in your DNS and switch the unit off and on.',mode:'Operating mode',flag:'Command flag',active:'active',log:'Log',offline:'not connected',online:'connected',slave:'follows its master',temp:'Temperature',hum:'Humidity',filter:'Filter',fw:'Firmware',test:'Beep test',testHelp:'Sends the current state again, each time with another flag. Then select the flag above that stays silent.',reset:'Reset filter status',sent:'Sent',lost:'Server not reachable'}};
-let t=T.de,last='';const $=id=>document.getElementById(id);
-const el=(n,p={},...c)=>{const e=Object.assign(document.createElement(n),p);e.append(...c);return e};
-let timer;const say=m=>{$('msg').textContent=m;clearTimeout(timer);timer=setTimeout(()=>$('msg').textContent='',4000)};
-async function post(serial,action,data={}){try{const r=await fetch(`api/devices/${serial}/${action}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const j=await r.json();say(j.error||t.sent)}catch{say(t.lost)}last='';setTimeout(load,1200)}
-const pick=(label,options,value,change)=>{const s=el('select');for(const o of options)s.append(el('option',{value:o,textContent:o,selected:o===value}));s.onchange=()=>change(s.value);return el('label',{},label,s)};
-function card(d,o){const s=d.state,a=el('article',{},el('h2',{textContent:d.name}),el('div',{className:d.online?'dim':'bad',textContent:`${d.serial} · ${d.online?t.online:t.offline}`}));if(!s)return a;
-const dl=el('dl');for(const [k,v] of [[t.mode,s.operating_mode],[t.temp,`${s.temperature} °C`],[t.hum,`${s.humidity} %`],[t.filter,s.filter_status],[t.fw,s.radio_firmware||'–']])dl.append(el('dt',{textContent:k}),el('dd',{textContent:v}));a.append(dl);
-if(!d.master){a.append(el('p',{className:'dim',textContent:t.slave}));return a}if(!d.online)return a;
-a.append(pick(t.mode,o.modes,s.operating_mode,v=>post(d.serial,'command',{operating_mode:v})),pick(`${t.flag} (${t.active}: ${d.active_flag})`,['auto',...o.flags],s.command_flag,v=>post(d.serial,'flag',{flag:v})));
-const row=el('div',{className:'row'});for(const f of o.flags)row.append(el('button',{textContent:f,onclick:()=>post(d.serial,'test',{flag:f})}));
-a.append(el('details',{open:openTests.has(d.serial),ontoggle:e=>openTests[e.target.open?'add':'delete'](d.serial)},el('summary',{textContent:t.test}),el('p',{className:'dim',textContent:t.testHelp}),row));
-if(s.filter_status!=='good')a.append(el('div',{className:'row'},el('button',{textContent:t.reset,onclick:()=>post(d.serial,'filter-reset')})));return a}
-const openTests=new Set();
-async function load(){try{const o=await(await fetch('api/state')).json();t=T[o.language]||T.en;document.documentElement.lang=o.language;$('mqtt').textContent=`MQTT: ${o.mqtt} · DNS: ${o.dns} · v${o.version}`;$('logTitle').textContent=t.log;$('log').textContent=o.log.join('\n');
-const now=JSON.stringify([o.devices.map(d=>({...d,last_seen:0})),o.language]);if(now!==last&&document.activeElement?.tagName!=='SELECT'){last=now;$('units').replaceChildren(...(o.devices.length?o.devices.map(d=>card(d,o)):[el('p',{className:'dim',textContent:t.none})]))}}catch{$('mqtt').textContent=t.lost}}
+const T={
+de:{none:'Noch kein Lüfter verbunden. Leite app.ambientika.eu per DNS auf diesen Server um und schalte den Lüfter kurz stromlos.',
+mode:'Betriebsart',speed:'Lüfterstufe',humidity:'Feuchteschwelle',light:'Dämmerungssensor',turnOn:'Einschalten',turnOff:'Ausschalten',only:'Einstellbar in: ',
+temp:'Temperatur',hum:'Luftfeuchtigkeit',air:'Luftqualität',filter:'Filter',alarm:'Feuchtealarm',night:'Nacht erkannt',signal:'Signal',fw:'Firmware',yes:'Ja',no:'Nein',
+offline:'nicht verbunden',master:'Master',loose:'Slaves ohne Gruppe',looseHelp:'Die Lüfter melden nicht, zu welchem Master sie gehören. Wähle ihn hier einmal aus.',absent:'Der Master ist noch nicht verbunden. Bis dahin ist keine Bedienung möglich.',
+settings:'Einstellungen',name:'Name',save:'Speichern',follows:'Gehört zu Master',nobody:'– nicht zugeordnet –',flag:'Befehlskennung',active:'aktiv',test:'Piep-Test',testHelp:'Sendet den aktuellen Zustand erneut, jeweils mit einer anderen Kennung. Wähle dann die Kennung, bei der es still bleibt.',reset:'Filterstatus zurücksetzen',
+log:'Protokoll',sent:'Gesendet',saved:'Gespeichert',lost:'Server nicht erreichbar',
+v:{smart:'Smart',auto:'Automatik',heat_recovery:'Wärmerückgewinnung (manuell)',night:'Nacht',away:'Außer Haus',surveillance:'Überwachung',timed_extraction:'Zeitgesteuerte Abluft (20 min)',extraction:'Abluft',intake:'Zuluft',master_slave_flow:'Durchfluss Master → Slave',slave_master_flow:'Durchfluss Slave → Master',off:'Aus',
+low:'Niedrig',medium:'Mittel',high:'Hoch',dry:'40 %',normal:'60 %',moist:'75 %',very_good:'Sehr gut',good:'Gut',poor:'Schlecht',bad:'Sehr schlecht',slave_equal_master:'Slave, gleiche Richtung',slave_opposite_master:'Slave, Gegenrichtung',not_configured:'nicht eingerichtet'},
+f:{good:'In Ordnung',medium:'Verschmutzt',bad:'Reinigen'}},
+en:{none:'No unit connected yet. Redirect app.ambientika.eu to this server in your DNS and switch the unit off and on.',
+mode:'Operating mode',speed:'Fan speed',humidity:'Humidity threshold',light:'Twilight sensor',turnOn:'Turn on',turnOff:'Turn off',only:'Available in: ',
+temp:'Temperature',hum:'Humidity',air:'Air quality',filter:'Filter',alarm:'Humidity alarm',night:'Night detected',signal:'Signal',fw:'Firmware',yes:'Yes',no:'No',
+offline:'not connected',master:'Master',loose:'Slaves without a group',looseHelp:'Units do not report which master they belong to. Select it here once.',absent:'The master is not connected yet. Until then nothing can be controlled.',
+settings:'Settings',name:'Name',save:'Save',follows:'Belongs to master',nobody:'– not assigned –',flag:'Command flag',active:'active',test:'Beep test',testHelp:'Sends the current state again, each time with another flag. Then select the flag that stays silent.',reset:'Reset filter status',
+log:'Log',sent:'Sent',saved:'Saved',lost:'Server not reachable',
+v:{smart:'Smart',auto:'Auto',heat_recovery:'Heat recovery (manual)',night:'Night',away:'Away',surveillance:'Surveillance',timed_extraction:'Timed extraction (20 min)',extraction:'Extraction',intake:'Intake',master_slave_flow:'Flow master → slave',slave_master_flow:'Flow slave → master',off:'Off',
+low:'Low',medium:'Medium',high:'High',dry:'40 %',normal:'60 %',moist:'75 %',very_good:'Very good',good:'Good',poor:'Poor',bad:'Bad',slave_equal_master:'Slave, same direction',slave_opposite_master:'Slave, opposite direction',not_configured:'not configured'},
+f:{good:'Good',medium:'Dirty',bad:'Clean now'}}};
+let t=T.de,last='',timer;const open=new Set(),$=id=>document.getElementById(id),v=k=>k==null?'–':t.v[k]||k;
+const el=(n,p={},...c)=>{const e=Object.assign(document.createElement(n),p);e.append(...c.flat().filter(x=>x!=null));return e};
+const say=m=>{$('msg').textContent=m;clearTimeout(timer);timer=setTimeout(()=>$('msg').textContent='',4000)};
+async function post(serial,action,data={},ok=t.sent){try{const r=await fetch(`api/devices/${serial}/${action}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}),j=await r.json();say(j.error||ok)}catch{say(t.lost)}document.activeElement?.blur();last='';setTimeout(load,action==='settings'?0:1300)}
+const pick=(label,options,value,change)=>{const s=el('select');for(const [k,n] of options)s.append(el('option',{value:k,textContent:n,selected:k===value}));s.onchange=()=>change(s.value);return el('label',{},label,s)};
+
+function controls(m,o){const s=m.state,cmd=d=>post(m.serial,'command',d),allowed=n=>(o.mode_settings[s.operating_mode]||[]).includes(n);
+const seg=(label,name,values)=>{const ok=allowed(name),hint=t.only+o.modes.filter(x=>(o.mode_settings[x]||[]).includes(name)).map(v).join(', ');
+return el('div',{className:'field'},el('span',{textContent:label}),el('div',{className:'seg',role:'group',ariaLabel:label},values.map(x=>el('button',{textContent:v(x),disabled:!ok,title:ok?'':hint,className:ok&&s[name]===x?'on':'',ariaPressed:String(ok&&s[name]===x),onclick:()=>cmd({[name]:x})}))),ok?null:el('span',{className:'dim',textContent:hint}))};
+return [pick(t.mode,o.modes.map(x=>[x,v(x)]),s.operating_mode,x=>cmd({operating_mode:x})),seg(t.speed,'fan_speed',['low','medium','high']),seg(t.humidity,'humidity_level',['dry','normal','moist']),m.light_sensor?seg(t.light,'light_sensor_level',['off','low','medium']):null,
+s.filter_status!=='good'?el('div',{className:'row'},el('button',{textContent:t.reset,onclick:()=>post(m.serial,'filter-reset')})):null]}
+
+function values(units){const yn=x=>x==='ON'?t.yes:t.no,rows=[[t.temp,s=>`${s.temperature} °C`],[t.hum,s=>`${s.humidity} %`],[t.air,s=>v(s.air_quality)],[t.speed,s=>s.fan_speed==='night'?v('night'):v(s.fan_speed)],[t.filter,s=>t.f[s.filter_status]||'–'],[t.alarm,s=>yn(s.humidity_alarm)],[t.night,s=>yn(s.night)],[t.signal,s=>s.signal_strength==null?'–':`${s.signal_strength} dBm`],[t.fw,s=>s.radio_firmware||'–']];
+return el('div',{className:'scroll'},el('table',{},el('thead',{},el('tr',{},el('td'),units.map(d=>el('th',{scope:'col'},d.name,el('small',{textContent:d.master?t.master:v(d.state?.device_role)}),d.online?null:el('small',{className:'bad',textContent:t.offline}))))),
+el('tbody',{},rows.map(([n,f])=>el('tr',{},el('th',{scope:'row',textContent:n}),units.map(d=>el('td',{textContent:d.state?f(d.state):'–'})))))))}
+
+function settings(key,units,o){const masters=o.devices.filter(d=>d.master);
+return el('details',{open:open.has(key),ontoggle:e=>open[e.target.open?'add':'delete'](key)},el('summary',{textContent:t.settings}),units.map(d=>{
+const input=el('input',{value:d.name,maxLength:60}),save=()=>post(d.serial,'settings',{name:input.value},t.saved);input.onkeydown=e=>{if(e.key==='Enter')save()};
+return [el('h3',{},d.name,' ',el('span',{className:'dim',textContent:d.serial})),el('label',{},t.name,el('div',{className:'row'},input,el('button',{textContent:t.save,onclick:save}))),d.master?
+[pick(`${t.flag} (${t.active}: ${d.active_flag})`,['auto',...o.flags].map(x=>[x,x]),d.state.command_flag,x=>post(d.serial,'settings',{command_flag:x},t.saved)),
+d.online?el('div',{className:'field'},el('span',{textContent:`${t.test}: ${t.testHelp}`}),el('div',{className:'row'},o.flags.map(f=>el('button',{textContent:f,onclick:()=>post(d.serial,'test',{flag:f})})))):null]
+:follow(d,masters)]}).flat(2))}
+const follow=(d,masters)=>pick(t.follows,[['',t.nobody],...masters.map(m=>[m.serial,m.name]),...(d.follows&&!masters.some(m=>m.serial===d.follows)?[[d.follows,d.follows]]:[])],d.follows,x=>post(d.serial,'settings',{master:x},t.saved));
+
+function group(m,slaves,o,title){const units=[...(m?[m]:[]),...slaves],s=m?.state,live=m?.online&&s;
+return el('article',{},el('div',{className:'top'},el('h2',{textContent:title||units.map(d=>d.name).join(' + ')}),live?el('button',{className:s.power==='ON'?'on':'',textContent:s.power==='ON'?t.turnOff:t.turnOn,onclick:()=>post(m.serial,'command',{power:s.power==='ON'?'off':'on'})}):null),
+live?controls(m,o):el('p',{className:m?'bad':'dim',textContent:m?t.offline:title?t.looseHelp:t.absent}),title?slaves.map(d=>el('div',{},el('h3',{textContent:d.name}),follow(d,o.devices.filter(x=>x.master)))):null,values(units),settings(m?.serial||title||slaves[0].follows,units,o))}
+
+function render(o){const seen=o.devices.filter(d=>d.state),masters=seen.filter(d=>d.master),slaves=seen.filter(d=>!d.master),out=masters.map(m=>group(m,slaves.filter(d=>d.follows===m.serial),o));
+const missing=[...new Set(slaves.map(d=>d.follows).filter(f=>f&&!masters.some(m=>m.serial===f)))];for(const f of missing)out.push(group(null,slaves.filter(d=>d.follows===f),o));
+const loose=slaves.filter(d=>!d.follows);if(loose.length)out.push(group(null,loose,o,t.loose));
+$('units').replaceChildren(...(out.length?out:[el('p',{className:'dim',textContent:t.none})]))}
+
+async function load(){let o;try{o=await(await fetch('api/state')).json()}catch{$('mqtt').textContent=t.lost;return}
+t=T[o.language]||T.en;document.documentElement.lang=o.language;$('mqtt').textContent=`MQTT: ${o.mqtt} · DNS: ${o.dns} · v${o.version}`;$('logTitle').textContent=t.log;$('log').textContent=o.log.join('\n');
+const now=JSON.stringify([o.devices.map(d=>({...d,last_seen:0})),o.language]);if(now!==last&&!['SELECT','INPUT'].includes(document.activeElement?.tagName)){last=now;render(o)}}
 load();setInterval(load,3000);
 </script></body></html>

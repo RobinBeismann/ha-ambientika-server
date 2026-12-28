@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+
+- The web page shows master and slaves of a zone as one group, with the values of all units.
+- New controls as in the app of the manufacturer: on/off, fan speed, humidity threshold and twilight sensor.
+- Units can be renamed and assigned to their master in the web page or in the options.
+
 ## 0.3.1
 
 - Port 53 is open by default, so the DNS server only needs its options. If another app such as AdGuard Home uses port 53, clear both ports under "Network".

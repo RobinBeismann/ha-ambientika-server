@@ -7,7 +7,7 @@ configuration:
     description: "Befehle als Zeitplan-Aktion kennzeichnen (Geräte mit 22-Byte-Status). Pro Gerät über die Entität „Befehlskennung“ änderbar."
   devices:
     name: "Geräte"
-    description: "Namen für einzelne Geräte (Seriennummer = MAC-Adresse)."
+    description: "Name und bei Slaves die Seriennummer des Masters (Seriennummer = MAC-Adresse). Geht auch in der Weboberfläche."
   weather_temperature_entity:
     name: "Außentemperatur"
     description: "Entität mit der Außentemperatur für den Smart-Modus, z. B. sensor.aussen_temperatur."

@@ -131,7 +131,7 @@ def test_flag_survives_a_restart(tmp_path, broker):
     try:
         unit = FanSimulator(app.unit_port, "AABBCCDDEE09").connect()
         wait_for(lambda: app.unit(unit.serial)["online"])
-        assert app.post(unit.serial, "flag", {"flag": "not_available"}).ok
+        assert app.post(unit.serial, "settings", {"command_flag": "not_available"}).ok
         unit.disconnect()
         app.stop()
         app.start()
@@ -141,3 +141,28 @@ def test_flag_survives_a_restart(tmp_path, broker):
     finally:
         app.stop()
     assert "ERROR" not in app.log.read_text()
+
+
+def test_every_control_of_the_web_page(app, fan):
+    """Same requests as the page sends, one after the other."""
+    steps = [
+        ({"fan_speed": "high"}, (2, 2, 1, 2)), ({"operating_mode": "auto"}, (1, 2, 1, 2)), ({"humidity_level": "moist"}, (1, 2, 2, 2)),
+        ({"light_sensor_level": "off"}, (1, 2, 2, 1)), ({"power": "off"}, (11, 2, 2, 1)), ({"power": "on"}, (1, 2, 2, 1)),
+    ]
+    for count, (data, codes) in enumerate(steps, 1):
+        assert app.post(fan.serial, "command", data).ok
+        assert tuple(last(fan, count)[9:13]) == codes, data
+        wait_for(lambda c=codes: app.unit(fan.serial)["state"]["operating_mode"] == app.state()["modes"][c[0]])
+
+
+def test_group_and_name(app, fan):
+    slave = FanSimulator(app.unit_port, "AABBCCDDEE02", role=2).connect()
+    try:
+        wait_for(lambda: app.unit(slave.serial)["online"])
+        assert app.unit(slave.serial)["follows"] == ""
+        assert app.post(slave.serial, "settings", {"master": fan.serial}).ok
+        assert app.unit(slave.serial)["follows"] == fan.serial
+        assert app.post(slave.serial, "settings", {"master": slave.serial}).status_code == 400
+        assert app.post(slave.serial, "settings", {"master": ""}).ok
+    finally:
+        slave.disconnect()

@@ -25,11 +25,27 @@ Gilt der DNS-Server für das ganze Netz, hat bei ausgeschaltetem Home Assistant 
 
 **Solange die Umleitung aktiv ist, funktionieren die Südwind-App, deren Zeitpläne und Cloud-Integrationen für diese Lüfter nicht.** Zeitpläne lassen sich als Automation in Home Assistant anlegen. Zurück zur Cloud: DNS-Eintrag entfernen und den Lüfter stromlos schalten.
 
+## Gruppen
+
+Die Weboberfläche zeigt einen Master zusammen mit seinen Slaves. Die Lüfter melden nur ihre Rolle, nicht zu welchem Master sie gehören. Deshalb unter **Einstellungen** beim Slave einmalig den Master auswählen oder ihn in der Option **Geräte** eintragen. Die Zuordnung ist nur für die Anzeige; welchem Master ein Slave wirklich folgt, legt die Einrichtung in der Südwind-App fest.
+
+## Bedienung
+
+Wie in der Südwind-App lassen sich je nach Betriebsart verschiedene Werte einstellen:
+
+| Betriebsart | Einstellbar |
+|---|---|
+| Smart | Dämmerungssensor |
+| Automatik | Feuchteschwelle, Dämmerungssensor |
+| Überwachung | Feuchteschwelle |
+| Wärmerückgewinnung, Abluft, Zuluft, beide Durchfluss-Arten | Lüfterstufe |
+| Nacht, Außer Haus, zeitgesteuerte Abluft | – |
+
 ## Leise Befehle
 
-Lüfter bestätigen Befehle mit einem Piepton. Die Cloud hängt an Befehle ein Byte mit dem Zeitplan-Status an. Dieser Server kennzeichnet Befehle damit als Zeitplan-Aktion, in der Annahme, dass der Lüfter dann nicht piept. **Ob das stimmt, ist nicht bestätigt.** So lässt es sich prüfen:
+Lüfter bestätigen Befehle mit einem Piepton. Die Cloud hängt an Befehle ein Byte mit dem Zeitplan-Status an. Dieser Server kennzeichnet Befehle damit als Zeitplan-Aktion, in der Annahme, dass der Lüfter dann nicht piept. **Mit Firmware 1.1.13 ist das bestätigt.** Piept ein Gerät trotzdem, hilft dieser Test:
 
-1. In der Weboberfläche beim Lüfter **Piep-Test** öffnen.
+1. In der Weboberfläche beim Lüfter **Einstellungen** öffnen.
 2. Die vier Kennungen nacheinander senden und zuhören.
 3. Die leise Kennung unter **Befehlskennung** auswählen. Sie bleibt gespeichert.
 
@@ -54,7 +70,7 @@ Nicht enthalten sind Werte, die es nur in der Cloud gibt (Zeitplan-Kalender, Rä
 
 ## Optionen
 
-- **Geräte:** Namen je Seriennummer. Die Seriennummer steht in der Weboberfläche und entspricht der MAC-Adresse.
+- **Geräte:** Name und bei Slaves der Master, je Seriennummer. Werte aus der Weboberfläche haben Vorrang. Die Seriennummer steht in der Weboberfläche und entspricht der MAC-Adresse.
 - **Außentemperatur und Außenfeuchte:** Zwei Entitäten aus Home Assistant. Der Modus Smart berücksichtigt das Außenwetter, das sonst die Cloud liefert. Der Server beantwortet damit die regelmäßigen 8-Byte-Anfragen der Lüfter; dass diese das Wetter abfragen, ist eine Vermutung.
 - **MQTT:** Nur für einen Broker, den Home Assistant nicht kennt.
 - **Protokollstufe `debug`:** Zeigt jeden Frame, hilfreich für Fehlerberichte.

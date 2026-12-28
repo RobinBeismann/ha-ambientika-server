@@ -11,7 +11,7 @@ Lokaler Steuerungsserver für **Südwind Ambientika Smart** Lüftungsgeräte. Er
 Lüfter ──TCP 11000──▶ Ambientika Server ──MQTT──▶ Home Assistant
 ```
 
-> **Stand:** Mit simulierten Geräten und einem echten Home Assistant getestet, noch nicht mit echten Lüftern. Inoffizielles Projekt ohne Verbindung zum Hersteller.
+> **Stand:** Automatisch getestet mit simulierten Geräten und einem echten Home Assistant; mit ersten echten Lüftern (Firmware 1.1.13 und 1.1.14) in Betrieb. Inoffizielles Projekt ohne Verbindung zum Hersteller.
 
 ## Installation
 

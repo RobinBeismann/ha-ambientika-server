@@ -118,7 +118,7 @@ Describe 'Commands' {
         $u.Response.Sent[0][13] | Should -Be 0
         $again = NewState; Import-AmbSetting $again
         $again.Settings['001122334455'].command_flag | Should -Be 'not_available'
-        Set-AmbCommandFlag $s '001122334455' auto
+        Set-AmbUnitSetting $s '001122334455' @{ command_flag = 'auto' }
     }
     It 'combines changes that arrive together' {
         $s = NewState; $u = Connect $s @{ Mode = 11 }
@@ -329,4 +329,42 @@ Describe 'DNS server' {
         $s.DnsProcess | Should -BeNullOrEmpty
     }
     It 'does nothing when switched off' { $s = NewState; Update-AmbDns $s; $s.DnsStatus | Should -Be 'off' }
+}
+
+Describe 'Names and groups' {
+    It 'keeps all settings of a unit when one changes' {
+        $s = NewState; $u = Connect $s @{ Role = 2 }
+        Set-AmbUnitSetting $s '001122334455' @{ command_flag = 'none' }
+        Set-AmbUnitSetting $s '001122334455' @{ master = 'aa:bb:cc:dd:ee:ff' }
+        Set-AmbUnitSetting $s '001122334455' @{ name = ' Speisekammer ' }
+        $again = NewState; Import-AmbSetting $again; $v = Connect $again @{ Role = 2 }
+        $v.Device.Name | Should -Be 'Speisekammer'
+        $shown = (Get-AmbOverview $again).devices[0]
+        $shown.follows | Should -Be 'AABBCCDDEEFF'
+        $shown.active_flag | Should -Be 'none'
+        Remove-Item "$TestDrive/settings.json"
+    }
+    It 'publishes a new name to Home Assistant' {
+        $s = NewState; $null = Connect $s; $null = Flush $s
+        Set-AmbUnitSetting $s '001122334455' @{ name = 'Bad' }
+        ((Flush $s)['homeassistant/fan/ambientika_001122334455/ventilation/config'] | ConvertFrom-Json).device.name | Should -Be 'Bad'
+        Remove-Item "$TestDrive/settings.json"
+    }
+    It 'reads name and master from the options, the web page wins' {
+        $s = NewState @{ devices = @(@{ serial = '00:11:22:33:44:55'; name = 'A'; master = 'AA-BB-CC-DD-EE-01' }) }
+        $u = Connect $s @{ Role = 1 }
+        $u.Device.Name | Should -Be 'A'
+        (Get-AmbOverview $s).devices[0].follows | Should -Be 'AABBCCDDEE01'
+        Set-AmbUnitSetting $s '001122334455' @{ master = '' }
+        (Get-AmbOverview $s).devices[0].follows | Should -Be ''
+        Remove-Item "$TestDrive/settings.json"
+    }
+    It 'never shows a master as follower' {
+        $s = NewState @{ devices = @(@{ serial = '001122334455'; master = 'AABBCCDDEE01' }) }; $null = Connect $s
+        (Get-AmbOverview $s).devices[0].follows | Should -Be ''
+    }
+    It 'refuses <label>' -ForEach @(
+        @{ label = 'an empty name'; v = @{ name = ' ' } }, @{ label = 'a wrong serial'; v = @{ master = '12' } }
+        @{ label = 'itself as master'; v = @{ master = '001122334455' } }, @{ label = 'unknown settings'; v = @{ x = '1' } }
+    ) { { Set-AmbUnitSetting (NewState) '001122334455' $v } | Should -Throw }
 }

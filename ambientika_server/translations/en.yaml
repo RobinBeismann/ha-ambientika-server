@@ -7,7 +7,7 @@ configuration:
     description: "Mark commands as schedule actions (units with a 22 byte status). Can be changed per unit with the entity \"Command flag\"."
   devices:
     name: "Units"
-    description: "Names of units (serial number = MAC address)."
+    description: "Name and, for slaves, the serial number of their master (serial number = MAC address). Also possible in the web page."
   weather_temperature_entity:
     name: "Outdoor temperature"
     description: "Entity with the outdoor temperature for the Smart mode."

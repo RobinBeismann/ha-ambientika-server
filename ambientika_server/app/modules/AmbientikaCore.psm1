@@ -5,7 +5,7 @@
 #>
 Set-StrictMode -Version 3.0
 
-$script:Version = '0.3.1'
+$script:Version = '0.4.0'
 # Settings that the official app offers in each mode; all other modes take none.
 $script:ModeSettings = @{
     smart             = @('light_sensor_level')
@@ -96,27 +96,60 @@ function Import-AmbSetting {
     catch { Write-AmbLog $State "Settings could not be read: $($_.Exception.Message)" warning }
 }
 
-function Set-AmbCommandFlag {
-    param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][string]$Serial, [Parameter(Mandatory)][string]$Flag)
-    if ($Flag -ne 'auto' -and $Flag -notin (Get-AmbCommandFlag)) { throw "Invalid command flag '$Flag'" }
-    $State.Settings[$Serial] = @{ command_flag = $Flag }
+function Get-AmbUnitSetting {
+    <# Value from the web page first, then from the options of the app. #>
+    param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][string]$Serial, [Parameter(Mandatory)][string]$Name)
+    $saved = $State.Settings[$Serial]
+    if ($saved -and $saved.ContainsKey($Name)) { return [string]$saved[$Name] }
+    foreach ($entry in @($State.Config.devices)) {
+        if ($entry -and ([string]$entry.serial -replace '[^0-9A-Fa-f]', '') -eq $Serial -and $entry.ContainsKey($Name)) { return [string]$entry[$Name] }
+    }
+    return ''
+}
+
+function Set-AmbUnitSetting {
+    <# Change and save command_flag, name or master (serial of the master that a slave follows, empty for none). #>
+    param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][string]$Serial, [Parameter(Mandatory)][hashtable]$Values)
+    $clean = @{}
+    foreach ($key in $Values.Keys) {
+        $value = ([string]$Values[$key]).Trim()
+        switch ($key) {
+            'command_flag' { if ($value -ne 'auto' -and $value -notin (Get-AmbCommandFlag)) { throw "Invalid command flag '$value'" } }
+            'name' { if ($value.Length -notin 1..60) { throw 'The name needs 1 to 60 characters' } }
+            'master' {
+                $value = ($value -replace '[:\-]', '').ToUpperInvariant()
+                if ($value -and $value -notmatch '^[0-9A-F]{12}$') { throw "Invalid serial '$value'" }
+                if ($value -eq $Serial) { throw 'A unit cannot follow itself' }
+            }
+            default { throw "Unknown setting '$key'" }
+        }
+        $clean[$key] = $value
+    }
     $path = Join-Path $State.Config.data_path 'settings.json'
     [System.Threading.Monitor]::Enter($State.Settings.SyncRoot)
     try {
+        $new = if ($State.Settings[$Serial]) { $State.Settings[$Serial].Clone() } else { @{} }
+        foreach ($key in $clean.Keys) { $new[$key] = $clean[$key] }
+        $State.Settings[$Serial] = $new
         $State.Settings | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath "$path.tmp"
         Move-Item -LiteralPath "$path.tmp" -Destination $path -Force
     }
     catch { Write-AmbLog $State "Settings could not be saved: $($_.Exception.Message)" warning }
     finally { [System.Threading.Monitor]::Exit($State.Settings.SyncRoot) }
     $device = $null
-    if ($State.Devices.TryGetValue($Serial, [ref]$device)) { Publish-AmbState $State $device }
+    if (-not $State.Devices.TryGetValue($Serial, [ref]$device)) { return }
+    if ($clean['name'] -and $clean['name'] -ne $device.Name) {
+        $device.Name = $clean['name']
+        Publish-AmbDiscovery $State $device
+    }
+    Publish-AmbState $State $device
 }
 
 function Get-AmbCommandFlagFor {
     <# "auto" uses the schedule flag only for units that are known to understand 14 byte commands. #>
     param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][hashtable]$Device)
-    $setting = $State.Settings[$Device.Serial]
-    if ($setting -and $setting.command_flag -ne 'auto') { return $setting.command_flag }
+    $flag = Get-AmbUnitSetting $State $Device.Serial command_flag
+    if ($flag -and $flag -ne 'auto') { return $flag }
     if ($null -eq $Device.Status -or $Device.Status.length -lt 22) { return 'none' }
     if ($State.Config.silent_commands) { return 'schedule_on' }
     return 'schedule_off'
@@ -129,10 +162,8 @@ function Get-AmbDevice {
     param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][string]$Serial)
     $device = $null
     if ($State.Devices.TryGetValue($Serial, [ref]$device)) { return $device }
-    $name = "Ambientika $($Serial.Substring(6))"
-    foreach ($entry in @($State.Config.devices)) {
-        if ($entry -and ([string]$entry.serial -replace '[^0-9A-Fa-f]', '') -eq $Serial -and $entry.name) { $name = [string]$entry.name }
-    }
+    $name = Get-AmbUnitSetting $State $Serial name
+    if (-not $name) { $name = "Ambientika $($Serial.Substring(6))" }
     $device = [hashtable]::Synchronized(@{
             Serial = $Serial; Name = $name; Header = 0; Status = $null; Firmware = $null
             Response = $null; ConnectionId = $null; Online = $false; LastSeen = [DateTime]::MinValue
@@ -412,7 +443,7 @@ function Get-AmbStatePayload {
     $s = $Device.Status
     $on = $s.operating_mode -ne 'off'
     $speedMode = Test-AmbSetting $s.operating_mode fan_speed
-    $setting = $State.Settings[$Device.Serial]
+    $flag = Get-AmbUnitSetting $State $Device.Serial command_flag
     return [ordered]@{
         power               = if ($on) { 'ON' } else { 'OFF' }
         operating_mode      = $s.operating_mode
@@ -440,7 +471,7 @@ function Get-AmbStatePayload {
         radio_firmware      = if ($Device.Firmware) { $Device.Firmware.radio } else { $null }
         micro_firmware      = if ($Device.Firmware) { $Device.Firmware.micro } else { $null }
         radio_at_firmware   = if ($Device.Firmware) { $Device.Firmware.radio_at } else { $null }
-        command_flag        = if ($setting) { $setting.command_flag } else { 'auto' }
+        command_flag        = if ($flag) { $flag } else { 'auto' }
         address             = $Device.Address
     }
 }
@@ -593,7 +624,7 @@ function Invoke-AmbMessage {
                 Add-AmbCommand $State $device @{ humidity_level = Get-AmbHumidityLevel $percent }
             }
             'reset_filter' { Reset-AmbFilter $State $device }
-            'command_flag' { Set-AmbCommandFlag $State $serial $Payload }
+            'command_flag' { Set-AmbUnitSetting $State $serial @{ command_flag = $Payload } }
             default { Add-AmbCommand $State $device @{ $field = $Payload } }
         }
     }
@@ -772,10 +803,12 @@ function Get-AmbOverview {
         raw_commands = [bool]$State.Config.enable_raw_commands
         flags        = @(Get-AmbCommandFlag)
         modes        = @(Get-AmbOption operating_mode)
+        mode_settings = $script:ModeSettings
         log          = @($State.Log.ToArray())
         devices      = @(foreach ($d in ($State.Devices.Values | Sort-Object { $_.Name })) {
                 @{
-                    serial = $d.Serial; name = $d.Name; online = $d.Online; master = Test-AmbMaster $d
+                    serial = $d.Serial; name = $d.Name; online = $d.Online; master = Test-AmbMaster $d; light_sensor = $d.LightSensor
+                    follows = if (Test-AmbMaster $d) { '' } else { ((Get-AmbUnitSetting $State $d.Serial master) -replace '[^0-9A-Fa-f]', '').ToUpperInvariant() }
                     active_flag = Get-AmbCommandFlagFor $State $d
                     last_seen = $d.LastSeen.ToString('o'); state = if ($d.Status) { Get-AmbStatePayload $State $d } else { $null }
                 }

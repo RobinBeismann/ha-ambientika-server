@@ -66,7 +66,7 @@ Start-PodeServer -Threads 4 -RootPath $PSScriptRoot -DisableTermination -Disable
     Add-PodeRoute -Method Get -Path '/api/state' -EndpointName 'web' -ScriptBlock {
         Write-PodeJsonResponse -Value (Get-AmbOverview (Get-PodeState -Name 'amb')) -Depth 6
     }
-    # Actions: command, test, flag, filter-reset, raw. JSON only, so that no foreign web page can submit a form here.
+    # Actions: command, test, settings, filter-reset, raw. JSON only, so that no foreign web page can submit a form here.
     Add-PodeRoute -Method Post -Path '/api/devices/:serial/:action' -EndpointName 'web' -ScriptBlock {
         $state = Get-PodeState -Name 'amb'
         if ([string]$WebEvent.Request.ContentType -notlike 'application/json*') {
@@ -84,7 +84,7 @@ Start-PodeServer -Threads 4 -RootPath $PSScriptRoot -DisableTermination -Disable
             switch ($WebEvent.Parameters['action']) {
                 'command' { Add-AmbCommand $state $device $data }
                 'test' { Send-AmbTestCommand $state $device -Flag $data['flag'] -OperatingMode ([string]$data['operating_mode']) }
-                'flag' { Set-AmbCommandFlag $state $device.Serial $data['flag'] }
+                'settings' { Set-AmbUnitSetting $state $device.Serial $data }
                 'filter-reset' { Reset-AmbFilter $state $device }
                 'raw' {
                     if (-not $state.Config.enable_raw_commands) { throw 'raw commands are switched off (option enable_raw_commands)' }
