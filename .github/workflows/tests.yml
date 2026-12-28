@@ -39,6 +39,8 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q mosquitto
+          # Ubuntu's AppArmor profile for /usr/sbin/mosquitto blocks configurations in temporary folders.
+          sudo cp /usr/sbin/mosquitto /usr/local/bin/mosquitto
           pip install -q -r tests/e2e/requirements.txt
           python -c "import homeassistant.const as c; print('Home Assistant', c.__version__)"
       - name: Build the app image

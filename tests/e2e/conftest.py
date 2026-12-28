@@ -53,7 +53,7 @@ class Broker:
 
     def start(self):
         program = shutil.which("mosquitto") or "/usr/sbin/mosquitto"
-        self.process = subprocess.Popen([program, "-c", str(self.config)], stderr=subprocess.DEVNULL)
+        self.process = subprocess.Popen([program, "-c", str(self.config)], stderr=self.config.with_suffix(".log").open("a"))
         wait_for(lambda: socket.create_connection(("127.0.0.1", self.port), 1).close() is None, what="broker")
 
     def stop(self):
