@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.1
+
+- The web page shows the general settings even while no unit is connected.
+
 ## 0.8.0
 
 - Units that do not come back after an outage are disconnected from the Wi-Fi by the controller (UniFi or Omada in Home Assistant, or an own script), so that they connect again. This can be switched off.
