@@ -352,6 +352,15 @@ Describe 'Control of the units' {
         { Invoke-AmbMessage $s 'ambientika/zone_z1/set/program' 'smart' $false } | Should -Not -Throw
         $s.ZoneConfig.zones[0].program | Should -Be 'pendulum'
     }
+    It 'reports units offline that have not come back after a start' {
+        $s = NewState; $m = $null
+        Status $s $bath -Response ([ZoneResponse]::new())
+        while ($s.Outbox.TryDequeue([ref]$m)) { }
+        Publish-AmbAll $s
+        $all = @{}; while ($s.Outbox.TryDequeue([ref]$m)) { $all[$m.Topic] = $m.Payload }
+        $all["ambientika/$office/availability"] | Should -Be 'offline'
+        $all["ambientika/$bath/availability"] | Should -Be 'online'
+    }
     It 'offers zone entities and removes them with the zone' {
         $m = $null; while ($s.Outbox.TryDequeue([ref]$m)) { }
         Publish-AmbAll $s

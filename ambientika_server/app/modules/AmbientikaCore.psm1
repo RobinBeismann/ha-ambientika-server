@@ -5,7 +5,7 @@
 #>
 Set-StrictMode -Version 3.0
 
-$script:Version = '0.7.1'
+$script:Version = '0.7.2'
 # Settings that the official app offers in each mode; all other modes take none.
 $script:ModeSettings = @{
     smart             = @('light_sensor_level')
@@ -724,6 +724,12 @@ function Publish-AmbAll {
     param([Parameter(Mandatory)][hashtable]$State)
     Publish-Amb $State 'bridge/status' 'online'
     foreach ($zone in $State.ZoneConfig.zones) { Publish-AmbZone $State $zone -Announce }
+    # The broker still has "online" from before the start for units that have not come back.
+    $known = @($State.Settings.Keys) + @($State.ZoneConfig.zones | ForEach-Object { $_.units } | ForEach-Object { $_.serial }) | Select-Object -Unique
+    foreach ($serial in $known) {
+        $device = $null
+        if (-not $State.Devices.TryGetValue($serial, [ref]$device) -or $null -eq $device.Status) { Publish-Amb $State "$serial/availability" 'offline' }
+    }
     foreach ($device in $State.Devices.Values) {
         if ($null -eq $device.Status) { continue }
         Publish-AmbDiscovery $State $device

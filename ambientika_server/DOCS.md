@@ -21,6 +21,8 @@ Kann der Router keine Namen umleiten, übernimmt das dnsmasq in der App. Es bean
 3. Prüfen: `nslookup app.ambientika.eu <IP von Home Assistant>` muss die eingetragene Adresse liefern.
 4. Den Lüftern diesen DNS-Server geben: im DHCP-Server des Routers, möglichst nur für die Lüfter. Danach die Lüfter stromlos schalten.
 
+**Die Lüfter dürfen keinen zweiten DNS-Server haben.** Beim Neustart oder Update der App ist ihr DNS-Server einige Sekunden weg. Kennt ein Lüfter noch einen anderen, verbindet er sich mit der Cloud des Herstellers und bleibt dort. Am sichersten ist es, den Lüftern im Router den Internetzugang zu sperren oder den Namen direkt im Router umzuleiten. Zurück kommt ein solcher Lüfter, wenn er kurz stromlos war.
+
 Gilt der DNS-Server für das ganze Netz, hat bei ausgeschaltetem Home Assistant kein Gerät mehr eine Namensauflösung. Der Router darf seine eigenen Anfragen nicht an die App schicken, wenn sie an ihn weiterleitet, sonst entsteht eine Schleife. Mit der Protokollstufe `debug` erscheint jede DNS-Anfrage im Protokoll.
 
 **Solange die Umleitung aktiv ist, funktionieren die Südwind-App, deren Zeitpläne und Cloud-Integrationen für diese Lüfter nicht.** Zeitpläne lassen sich als Automation in Home Assistant anlegen. Zurück zur Cloud: DNS-Eintrag entfernen und den Lüfter stromlos schalten.

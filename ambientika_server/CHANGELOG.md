@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.2
+
+- Units that do not come back after a restart of the app are shown as not connected.
+
 ## 0.7.1
 
 - A humidity sensor in the field for the temperature is no longer used; the web page offers only matching sensors.
