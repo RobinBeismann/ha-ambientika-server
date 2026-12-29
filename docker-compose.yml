@@ -6,14 +6,17 @@ services:
     restart: unless-stopped
     command: ["pwsh", "-NoProfile", "-File", "/app/server.ps1"]
     environment:
+      AMBIENTIKA_LANGUAGE: en
       AMBIENTIKA_MQTT_HOST: 192.168.1.10
       AMBIENTIKA_MQTT_USERNAME: ""
       AMBIENTIKA_MQTT_PASSWORD: ""
-      # AMBIENTIKA_DEVICES: '[{"serial":"001122334455","name":"Schlafzimmer"}]'
+      # AMBIENTIKA_DEVICES: '[{"serial":"001122334455","name":"Bedroom"}]'
     volumes:
       - ./ambientika_server/app:/app:ro
       - ./data:/data
     ports:
       - "11000:11000"
+      # Airflow broadcasts of the units, needed for own zones.
+      - "45000-45015:45000-45015/udp"
       # The web page has no login, therefore it is only reachable from this computer.
       - "127.0.0.1:8099:8099"

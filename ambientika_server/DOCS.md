@@ -1,170 +1,347 @@
 # Ambientika Server
 
-## Einrichtung
+**Contents:** [Setup](#setup) · [Redirecting the units](#redirecting-the-units) · [Own zones](#own-zones) · [Units that do not come back](#units-that-do-not-come-back) · [Web page](#web-page) · [Units without an own zone](#units-without-an-own-zone) · [Silent commands](#silent-commands) · [Entities](#entities) · [Options](#options) · [API](#api) · [Security](#security) · [Troubleshooting](#troubleshooting)
 
-1. **Lüfter vorbereiten:** Alle Geräte müssen mit der Südwind-App eingerichtet sein (WLAN, Master/Slave, Zonen). Der Server ändert diese Einrichtung nur bei Lüftern in eigenen Zonen.
-2. **MQTT:** Einen Broker einrichten, z. B. die App Mosquitto, und die MQTT-Integration in Home Assistant hinzufügen. Der Server findet diesen Broker selbst.
-3. **App starten** und im Protokoll auf `MQTT connected` achten.
-4. **DNS umleiten:** Im Router, Pi-hole oder AdGuard `app.ambientika.eu` auf die IP-Adresse von Home Assistant zeigen lassen.
-5. **Lüfter etwa 20 Sekunden stromlos schalten.** Sonst bleibt die alte Verbindung zur Cloud bestehen.
+## Setup
 
-Danach erscheinen die Lüfter in der Weboberfläche der App und als Geräte in Home Assistant.
+1. **Prepare the units.** Every unit must be set up with the manufacturer's app once, so that it knows your Wi-Fi.
+2. **MQTT.** Set up a broker, for example the Mosquitto app, and add the MQTT integration in Home Assistant. The server finds this broker by itself.
+3. **Start the app** and look for `MQTT connected` in its log.
+4. **Redirect the units** to Home Assistant, see the next section.
+5. **Take the units off the power for about 20 seconds.** Otherwise the old connection to the cloud stays open.
 
-Am besten zuerst mit einem Gerät testen, etwa indem die DNS-Umleitung nur für dessen IP-Adresse gilt.
+The units then appear in the web page of the app and as devices in Home Assistant. It is best to start with one unit.
 
-### DNS-Server der App
+**While the redirect is active, the manufacturer's app, its schedules and all cloud integrations do not work for these units.** Schedules can be made as automations in Home Assistant. To go back to the cloud, remove the redirect and take the unit off the power for a moment.
 
-Kann der Router keine Namen umleiten, übernimmt das dnsmasq in der App. Es beantwortet nur `app.ambientika.eu` selbst und leitet alle anderen Anfragen unverändert weiter.
+## Redirecting the units
 
-1. In der Konfiguration **DNS-Server** einschalten, bei **Umleitung auf** die IP-Adresse von Home Assistant und bei **Weiterleitung an** den bisherigen DNS-Server (meist der Router) eintragen.
-2. Die App neu starten. Ist Port 53 schon belegt, z. B. durch AdGuard Home, startet sie nicht. Dann unter **Netzwerk** die Ports `53/udp` und `53/tcp` leeren und die Umleitung in der anderen App einrichten.
-3. Prüfen: `nslookup app.ambientika.eu <IP von Home Assistant>` muss die eingetragene Adresse liefern.
-4. Den Lüftern diesen DNS-Server geben: im DHCP-Server des Routers, möglichst nur für die Lüfter. Danach die Lüfter stromlos schalten.
+A unit opens a connection to `app.ambientika.eu`, TCP port 11000. This connection has to end at Home Assistant. Give Home Assistant a fixed IP address first. The options can be combined: DNS is the easiest, and NAT also catches units that ask another DNS server.
 
-**Die Lüfter dürfen keinen zweiten DNS-Server haben.** Beim Neustart oder Update der App ist ihr DNS-Server einige Sekunden weg. Kennt ein Lüfter noch einen anderen, verbindet er sich mit der Cloud des Herstellers und bleibt dort. Am sichersten ist es, den Lüftern im Router den Internetzugang zu sperren oder den Namen direkt im Router umzuleiten. Zurück kommt ein solcher Lüfter, wenn er kurz stromlos war.
+### Option A: DNS on the router
 
-Gilt der DNS-Server für das ganze Netz, hat bei ausgeschaltetem Home Assistant kein Gerät mehr eine Namensauflösung. Der Router darf seine eigenen Anfragen nicht an die App schicken, wenn sie an ihn weiterleitet, sonst entsteht eine Schleife. Mit der Protokollstufe `debug` erscheint jede DNS-Anfrage im Protokoll.
+Let the name `app.ambientika.eu` point to the IP address of Home Assistant, in the router, Pi-hole or AdGuard Home.
 
-**Solange die Umleitung aktiv ist, funktionieren die Südwind-App, deren Zeitpläne und Cloud-Integrationen für diese Lüfter nicht.** Zeitpläne lassen sich als Automation in Home Assistant anlegen. Zurück zur Cloud: DNS-Eintrag entfernen und den Lüfter stromlos schalten.
+Check it: `nslookup app.ambientika.eu` must return the address of Home Assistant.
 
-## Eigene Zonen
+### Option B: DNS server of the app
 
-Die App steuert die Lüfter selbst und benutzt dafür nur Zuluft, Abluft und Aus. In der Weboberfläche unter **Neue Zone** die Lüfter ankreuzen, die sich gegenseitig ausgleichen sollen. Jede Änderung wird sofort gespeichert.
+If the router cannot redirect names, dnsmasq inside the app does it. It answers only `app.ambientika.eu` itself and forwards every other query unchanged.
 
-**Beim ersten Mal wird ein Lüfter aus seiner Südwind-Zone gelöst.** Das geht ohne Internet; das Gerät piept dabei einmal. Danach arbeitet jeder Lüfter allein. Folgen einem Master noch Slaves, die nicht in einer eigenen Zone sind, verlieren sie ihren Takt; am besten alle Lüfter einer Südwind-Zone gemeinsam übernehmen.
+1. In the configuration switch on **DNS server**. Enter the IP address of Home Assistant in **DNS: redirect to**, and your present DNS server (usually the router) in **DNS: forward to**.
+2. Restart the app. It does not start if another app such as AdGuard Home already uses port 53. In that case clear the ports `53/udp` and `53/tcp` under **Network** and set up the redirect in the other app.
+3. Check it: `nslookup app.ambientika.eu <IP of Home Assistant>` must return the address you entered.
+4. Give this DNS server to the units, in the DHCP server of the router and if possible only for the units. Then take the units off the power for a moment.
 
-**Zurück:** Lüfter aus der Zone entfernen und unter **Einstellungen** die alte Rolle und Zone zurückstellen. Die Rolle merkt sich die App, die Zonennummer nur mit Cloud-Login.
+Please note:
 
-### Was „Automatisch“ macht
+- **The units must not know a second DNS server.** While the app restarts or updates, its DNS server is away for a few seconds. A unit that knows another one connects to the manufacturer's cloud and stays there. Prevent this with NAT (option C) or by blocking internet access for the units.
+- If the whole network uses this DNS server, no device can resolve names while Home Assistant is off.
+- The router must not send its own queries to the app when the app forwards to the router. That would be a loop.
+- With the log level `debug`, every DNS query appears in the log.
 
-Die erste zutreffende Zeile gilt:
+### Option C: NAT on the router
 
-| Lage | Verhalten |
+The router rewrites every connection to the cloud, no matter which DNS server a unit has asked. The router must be able to change the destination of outgoing connections. Many routers for home use cannot do that.
+
+You need **two rules** when the units and Home Assistant are in the same subnet:
+
+| Rule | Match | Change |
+|---|---|---|
+| 1. Destination NAT | from the units, to any address, TCP port 11000, not from Home Assistant | destination becomes `<Home Assistant>:11000` |
+| 2. Source NAT (masquerade) | from the units, to `<Home Assistant>`, TCP port 11000 | source becomes the address of the router |
+
+**Why the second rule?** With destination NAT alone, Home Assistant sees the unit as the sender and answers it directly, without the router. The unit has asked the cloud address but gets an answer from the address of Home Assistant, so it drops the answer and no connection is made. This is known as hairpin NAT or NAT loopback. With the second rule the answer goes back through the router.
+
+Example for a Linux router, with the network `192.168.1.0/24` on the interface `br0` and Home Assistant at `192.168.1.10`:
+
+```bash
+iptables -t nat -A PREROUTING  -i br0 -p tcp --dport 11000 ! -s 192.168.1.10 -j DNAT --to-destination 192.168.1.10:11000
+iptables -t nat -A POSTROUTING -o br0 -p tcp --dport 11000 -s 192.168.1.0/24 -d 192.168.1.10 -j MASQUERADE
+```
+
+Notes:
+
+- **Match the port, not the cloud address.** The manufacturer has changed the address before: `185.214.203.87` and `195.39.253.2` are both known.
+- A redirected unit is shown with the address of the router. That is fine, because the app knows units by their serial number.
+- An open connection to the cloud stays as it is. The rule only takes effect once the unit connects again, for example after a power cut or after leaving the Wi-Fi.
+- **Test:** from another computer in the same subnet, run `Test-NetConnection 195.39.253.2 -Port 11000` (Windows) or `nc -vz 195.39.253.2 11000`. It must succeed, **and** the counter of the NAT rule must go up. If the counter stays the same, you have reached the real cloud.
+- **Different subnets:** if the units are in their own subnet or VLAN, the second rule is not needed, but the firewall has to allow the connection. Their airflow broadcasts do not reach Home Assistant from there, though. Without them, units cannot join an own zone, see [Requirements](#requirements-and-limits).
+
+### Option D: change the address in the unit
+
+The address of the server is stored in the unit and can be changed once over Bluetooth. After that the unit needs neither DNS nor NAT.
+
+1. Connect to the device `VMC_<MAC>` with a Bluetooth LE app.
+2. Write these values one after the other to the characteristic `0000c302-0000-1000-8000-00805f9b34fb`: `H_<IP of Home Assistant>:11000`, `S_<name of the Wi-Fi>`, `P_<password of the Wi-Fi>`. The message "invalid length" is normal.
+3. To go back, write `H_app.ambientika.eu:11000` in the same way.
+
+This procedure comes from the projects alexlenk/ambientika-local-control-ha-addon and ambientika-eu/ambientika-local-app. It has not been tested here.
+
+## Own zones
+
+The app can control the units completely by itself. You combine rooms as you like, and the app decides in which direction and how strongly every unit blows. For this it uses only the modes intake, extraction and off; Smart and Automatic of the units are not used. The native zones of the manufacturer are not needed.
+
+### Creating a zone
+
+1. In the web page, tick the units that shall balance each other under **New zone**, for example bathroom and office.
+2. Give the zone a name and press **Create zone**.
+3. Choose sensors and wanted fan speeds for every unit. Every change is saved at once.
+
+**The first time, a unit is taken out of its native zone.** This works without internet, and the unit beeps once. After that it works on its own. Slaves that stay behind lose their master and with it their rhythm, so move all units of a native zone together.
+
+**Going back:** remove the unit from the zone, open its **Settings** and use **Put back** with the old role and zone number. The app remembers the role. It knows the zone number only if you have entered the login of the manufacturer's app.
+
+### Programs
+
+| Program | What it does |
 |---|---|
-| Ab Sommertemperatur (23 °C) und draußen mindestens 1 °C wärmer | Pause. Ist ein Raum feucht oder die Luft schlecht, wird pendelnd gelüftet |
-| Ein Raum ist zu feucht | Er bläst dauerhaft ab, die anderen ziehen frische Luft an |
-| Alle Räume sind zu feucht | Der trockenste zieht Luft an, die anderen blasen ab |
-| CO₂ über der Grenze | Pendeln mit einer Stufe mehr |
-| Raum mindestens 24 °C, draußen 2 °C kühler, aber mindestens 12 °C | Kühle Luft strömt in den wärmsten Raum |
-| Raum unter 35 % Feuchte | Pendeln mit niedriger Stufe |
-| Sonst | Gegenläufiges Pendeln, Wechsel im eingestellten Pendelintervall |
+| **Automatic** | Decides from the sensors, see below |
+| **Reverse only** | Always reverses with heat recovery, whatever the sensors say |
+| **Off** | All units of the zone are off |
+| **Manual** | The app stays out; every unit can be controlled one by one |
 
-Entfeuchtet wird nur, wenn die Außenluft mindestens 0,8 g/m³ weniger Wasser enthält als die Raumluft, und so lange, bis der Unterschied unter 0,2 g/m³ sinkt. Dafür braucht die App Außentemperatur und Außenfeuchte (siehe unten); ohne sie entfallen auch Sommerbetrieb und Kühlen. Eine Richtung bleibt mindestens 10 Minuten. Nach zwei Stunden Entfeuchten folgen 30 Minuten Pendeln. In Räume unter 16 °C strömt keine direkte Außenluft.
+### What Automatic does
 
-### Sensoren
+The first line that applies is used:
 
-Je Lüfter lassen sich mehrere Feuchtesensoren (der höchste Wert zählt), ein Temperatur- und ein CO₂-Sensor aus Home Assistant wählen. Fehlt ein Sensor, ist er nicht verfügbar oder misst er etwas anderes (Prozent statt Grad), gilt der des Lüfters. Dieser misst aber den Luftstrom und sagt bei Zuluft nichts über den Raum. Die App wertet ihn deshalb nur bei Abluft aus. Während ein Raum länger Zuluft bekommt, bemerkt nur ein Sensor aus Home Assistant, dass er feucht wird.
-
-**Außentemperatur und Außenfeuchte** sucht die App getrennt in dieser Reihenfolge und nimmt die erste Quelle, die einen Wert liefert:
-
-1. Sensor beim Lüfter (**Sensoren und Grenzen**)
-2. Sensor in den **allgemeinen Einstellungen**
-3. erster Wetterdienst (`weather.…`) in Home Assistant
-
-Die Lüfter selbst haben keinen Außensensor. Ihr einziger Sensor zeigt auch nach langer Zuluft eine Mischung mit der Raumluft (gemessen: 13 °C bei 9 °C draußen und 19 °C im Raum) und wird dafür nicht verwendet.
-
-### Sprache und Statustext
-
-Die Sprache (Deutsch oder Englisch) steht in den **allgemeinen Einstellungen** und gilt sofort für die Weboberfläche, die Namen in Home Assistant und den Statustext. Solange dort nichts gewählt ist, gilt die Option `language` der App.
-
-Jeder Lüfter und jede Zone hat in Home Assistant einen Sensor **Status**, zum Beispiel „Lüftet schwach, weil die Luft trocken ist · jetzt: Nacht“. Der Text hängt von der Sprache ab. Für Automationen ist deshalb **Aktueller Betrieb** der Zone besser geeignet, dessen Werte gleich bleiben.
-
-### Pendelintervall
-
-Wie lange die Lüfter in eine Richtung blasen, steht in den **allgemeinen Einstellungen** (50 bis 600 s, Standard 70 s). Eine Zone kann in ihren Einstellungen davon abweichen. Der Richtungswechsel selbst dauert etwa 10 s.
-
-### Wunschstärke
-
-Pro Lüfter gibt es je eine Stufe (oder Aus) für Tag, Dämmerung, Nacht und Ruhe.
-
-- **Tageszeit:** Standard ist die Sonnenhöhe aus `sun.sun` (Dämmerung unter 0°, Nacht unter −6°). Möglich ist auch ein Helligkeitssensor mit eigenen Grenzen, allgemein oder je Zone. Der Dämmerungssensor der Lüfter ist nur in Smart und Automatik einstellbar und wird nicht verwendet.
-- **Ruhe:** Gilt, solange einer der gewählten Sensoren an ist, z. B. die Bettbelegung, und geht jeder Tageszeit vor.
-- Stärker als gewünscht laufen die Lüfter nur am Tag, bei Feuchte oder schlechter Luft; das lässt sich abschalten.
-
-### Lüfter kommen nach einem Ausfall nicht zurück
-
-Die Lüfter verbinden sich immer selbst mit dem Server; die App kann sie nicht anrufen. Nach einem Ausfall von Netz oder Home Assistant bleiben manche an einer toten Verbindung oder an der Cloud des Herstellers hängen. Fehlt ein Lüfter länger als 5 Minuten (einstellbar), lässt die App ihn deshalb vom WLAN-Controller trennen. Danach meldet er sich neu an. Klappt es nicht, wiederholt sie das mit wachsenden Pausen bis zu einer Stunde.
-
-- **auto:** nutzt die Integration **UniFi Network** oder **TP-Link Omada** in Home Assistant. Die Standardoptionen der Integration genügen. Das UniFi-Konto braucht Schreibrechte (Administrator der Site); mit reinen Leserechten schlägt das Trennen fehl.
-- **script.name:** eigenes Skript für andere Controller. Es bekommt `mac`, `serial` und `name`.
-- **off:** abgeschaltet.
-
-**Dauerhafte Lösung ohne Umweg über DNS:** Die Serveradresse lässt sich im Lüfter selbst ändern, einmal je Gerät über Bluetooth. Der Lüfter meldet sich dort als `VMC_<MAC>`. In die Characteristic `0000c302-0000-1000-8000-00805f9b34fb` nacheinander `H_<IP von Home Assistant>:11000`, `S_<WLAN-Name>` und `P_<WLAN-Passwort>` schreiben. Eine Meldung „invalid length“ ist dabei normal. Zurück geht es mit `H_app.ambientika.eu:11000`. Das stammt aus den Projekten alexlenk/ambientika-local-control-ha-addon und ambientika-local-app und wurde hier noch nicht getestet. Home Assistant braucht dann eine feste IP-Adresse.
-
-Das Trennen ersetzt nicht die Sperre des Internetzugangs: Solange die Lüfter einen zweiten DNS-Server erreichen, können sie bei jedem Neustart zur Cloud wechseln.
-
-### Gut zu wissen
-
-- Beim Pendeln sendet die App bei jedem Wechsel, ab Werk alle 70 Sekunden, einen leisen Befehl, also rund 1200 am Tag und Lüfter. Ob die Geräte dabei jedes Mal etwas dauerhaft speichern, ist nicht bekannt. Ein längerer Wechsel verringert die Zahl, aber auch die Wärmerückgewinnung.
-- Wird die App beendet, schaltet sie die Lüfter auf ihre eigene Wärmerückgewinnung. Fällt Home Assistant plötzlich aus, bleiben sie in der letzten Richtung, bis die App wieder läuft.
-- Die tatsächliche Luftrichtung und die Hausnummer liest die App aus den Rundsendungen der Lüfter (UDP 45000 bis 45015). Dafür müssen sie im selben Netz sein wie Home Assistant. Ohne diese Daten lassen sich Lüfter nicht aus Südwind-Zonen lösen.
-- Im Programm **Manuell** sind die Lüfter der Zone wieder einzeln bedienbar.
-
-## Gruppen
-
-Für Lüfter ohne eigene Zone:
-
-Die Weboberfläche zeigt einen Master zusammen mit seinen Slaves. Die Lüfter melden weder ihren Namen noch, zu welchem Master sie gehören; beides kennt nur die Cloud des Herstellers.
-
-**Automatisch:** In der Konfiguration E-Mail und Passwort der Südwind-App eintragen. Die App lädt dann Namen und Zonen aller Lüfter beim Start und danach alle sechs Stunden. Sie liest dort nur und speichert das Ergebnis, damit Namen auch ohne Internet bleiben. Das Passwort liegt in der Konfiguration der App und wird nur an `app.ambientika.eu` gesendet.
-
-**Ohne Login:** Unter **Einstellungen** beim Slave einmalig den Master auswählen oder ihn in der Option **Geräte** eintragen. Die Zuordnung ist nur für die Anzeige; welchem Master ein Slave wirklich folgt, legt die Einrichtung in der Südwind-App fest.
-
-## Bedienung
-
-Wie in der Südwind-App lassen sich je nach Betriebsart verschiedene Werte einstellen:
-
-| Betriebsart | Einstellbar |
+| Situation | What happens |
 |---|---|
-| Smart | Dämmerungssensor |
-| Automatik | Feuchteschwelle, Dämmerungssensor |
-| Überwachung | Feuchteschwelle |
-| Wärmerückgewinnung, Abluft, Zuluft, beide Durchfluss-Arten | Lüfterstufe |
-| Nacht, Außer Haus, zeitgesteuerte Abluft | – |
+| The rooms have at least the summer temperature (23 °C), and it is at least 1 °C warmer outside | The units pause, so that no warm air comes in. If a room is humid or its air is bad, they reverse, which brings in less heat than a constant flow |
+| A room is too humid | It blows out all the time, and the other rooms take in fresh air. This works in every direction |
+| All rooms are too humid | The driest room takes in air, all others blow out. The direction only changes when another room is at least 5 % drier |
+| CO₂ is above the limit | The units reverse, one speed higher |
+| The rooms are at least 1 °C above the summer temperature, and it is at least 2 °C cooler outside, but not below 12 °C | Cool air flows into the warmest rooms and leaves through the others |
+| A room is too humid, but the outdoor air holds no less water | The units reverse at low speed, because more air would only bring in more water |
+| A room is below 35 % humidity | The units reverse at low speed |
+| Otherwise | The units reverse in opposite directions |
 
-## Leise Befehle
+The limits have some play, so that the units do not switch all the time:
 
-Lüfter bestätigen Befehle mit einem Piepton. Die Cloud hängt an Befehle ein Byte mit dem Zeitplan-Status an. Dieser Server kennzeichnet Befehle damit als Zeitplan-Aktion, in der Annahme, dass der Lüfter dann nicht piept. **Mit Firmware 1.1.13 ist das bestätigt.** Piept ein Gerät trotzdem, hilft dieser Test:
+- **Drying** starts at 65 % and ends below 58 %. Both values can be set for every unit.
+- **Outdoor air** must hold at least 0.8 g/m³ less water than the air of the room for drying to start. Drying stops when the difference falls below 0.2 g/m³. The app compares absolute humidity, because cold air with 95 % can still be much drier than a warm room with 60 %.
+- **Direction:** when all rooms are humid, a direction lasts at least 10 minutes.
+- **Long drying:** after two hours the units reverse for 30 minutes.
+- **Cold rooms:** below 16 °C, a room gets no direct outdoor air; the units reverse instead.
+- **CO₂:** the limit is 1000 ppm. The higher speed ends below 80 % of it.
+- **Dry air:** the low speed ends at 38 %.
 
-1. In der Weboberfläche beim Lüfter **Einstellungen** öffnen.
-2. Die vier Kennungen nacheinander senden und zuhören.
-3. Die leise Kennung unter **Befehlskennung** auswählen. Sie bleibt gespeichert.
+A zone with a single unit works as well. That unit reverses alone and blows out when its room is humid.
 
-| Kennung | Letztes Byte |
+### Reversing
+
+The units blow in one direction for a while and then in the other. Their ceramic core stores the heat of the outgoing air and gives it to the incoming air. Neighbours in the list of a zone work in opposite directions, so that the pressure in the house stays even.
+
+The **reversing interval** is in the general settings: 50 to 600 seconds, 70 by default. A zone can have its own interval. A shorter interval keeps the temperature steadier, a longer one needs fewer commands but recovers less heat. The change of direction itself takes about 10 seconds. The rhythm follows the clock, so it is the same in all zones with the same interval and stays the same after a restart.
+
+### Room sensors
+
+Every unit can have these sensors from Home Assistant, under **Sensors and limits**:
+
+- **Humidity:** one or more sensors. The highest value counts, so a room without a unit can be included as well.
+- **Temperature:** used for summer mode, cooling, cold rooms and absolute humidity.
+- **CO₂ in ppm:** without this sensor, the air quality of the unit is used if it reports one.
+
+The app falls back to the sensor of the unit if no sensor is chosen, if the sensor is not available, or if it measures something else, for example per cent in the field for the temperature. Values are read every 10 seconds.
+
+**The sensor of a unit sits in the airflow.** During intake it says nothing about the room, so the app reads it only while the unit blows out. While a room gets fresh air for a long time, only a sensor from Home Assistant notices that it becomes humid.
+
+### Outdoor sensors
+
+Outdoor temperature and humidity are needed for drying with the right air, summer mode and cooling. The app looks for each of the two values in this order and takes the first source that has one:
+
+1. the sensor of the unit entry (**Sensors and limits**)
+2. the sensor in the **general settings**
+3. the first weather service (`weather.…`) in Home Assistant
+
+An own sensor for a unit is useful if, for example, one side of the house is in the sun. Without any source the app dries whenever a room is humid, and summer mode and cooling are not available.
+
+The units have no outdoor sensor. Even after a long intake, their only sensor shows a mix with the air of the room. We measured 13 °C with 9 °C outside and 19 °C in the room.
+
+### Wanted fan speed
+
+Every unit has a wanted speed for four situations: off, low, medium or high.
+
+| Situation | When |
 |---|---|
-| `none` | fehlt (Befehl mit 13 Byte) |
+| **Day** | The sun is above the horizon |
+| **Twilight** | The sun is less than 6° below the horizon |
+| **Night** | The sun is lower than that |
+| **Quiet** | One of the chosen sensors is on, for example a bed sensor. This comes before the time of day |
+
+- The time of day comes from `sun.sun`. A brightness sensor in lux with your own limits works as well, for all zones or for one zone. A new time of day must last one minute, so that a cloud or a lamp changes nothing.
+- The twilight sensor of the units is not used, because it can only be set in Smart and Automatic.
+- By day, humid or bad air raises the speed by one step. This can be switched off for every zone. At twilight, at night and when it is quiet, the units never run faster than wanted.
+
+### Status text
+
+Every unit and every zone has a sensor **Status** with one sentence that says what happens and why, for example "Low speed, because the air is dry · now: Night". When a zone dries, the text names the rooms that blow out. If only one unit is off because of its wanted speed, only this unit says so.
+
+The text depends on the language. For automations, use **Current operation** of the zone. Its values always stay the same:
+
+`starting`, `manual`, `off`, `pendulum`, `humidity`, `humidity_hot`, `humidity_pause`, `humid_outside`, `air_quality`, `heat_protection`, `cooling`, `dry`, `cold`
+
+### Requirements and limits
+
+- **Same subnet.** The app learns the real airflow and the number of the house from broadcasts of the units (UDP 45000 to 45015). They only arrive if the units and Home Assistant are in the same subnet. Without the number of the house, the app cannot take a unit out of its native zone.
+- **Up to 16 units**, because there are only 16 zone numbers.
+- **Many commands.** The app sends one silent command for every change of direction. With 70 seconds, that is about 1200 a day for every unit. It is not known whether the units store something permanently each time. A longer interval reduces the number.
+- **When the app stops,** it switches the units to their own heat recovery first. If Home Assistant fails suddenly, they keep their last direction until the app runs again.
+
+## Units that do not come back
+
+Units always connect by themselves; the app cannot call them. After a failure of the network or of Home Assistant, some stay with a dead connection or with the manufacturer's cloud. If a unit is missing for more than 5 minutes, the app lets the Wi-Fi controller disconnect it. The unit then connects again. If this does not help, the app repeats it with growing pauses of up to one hour. It takes one unit at a time and waits while its own DNS server is not running.
+
+Set **Reconnect missing units** in the general settings:
+
+| Value | What it does |
+|---|---|
+| `auto` | Uses the integration **UniFi Network** or **TP-Link Omada** of Home Assistant. Their default options are enough. The UniFi account must be an administrator of the site, because an account that can only read cannot disconnect clients |
+| `script.<name>` | Calls your own script for any other controller, with the variables `mac`, `serial` and `name` |
+| `off` | Does nothing |
+
+**Reconnect after** sets the waiting time, from 2 to 60 minutes.
+
+After two minutes, a missing unit appears at the top of the web page. The page says whether the unit still has Wi-Fi and is only connected to somebody else, and it has a button to disconnect it at once.
+
+This only repairs the result. To keep units away from the cloud, use [NAT](#option-c-nat-on-the-router) or block their internet access.
+
+## Web page
+
+Open it with **Open web UI** or from the sidebar. It shows, from top to bottom:
+
+- **Missing units**, if there are any.
+- **Zones:** program, status, airflow, room values, wanted speeds, sensors and all other settings.
+- **New zone** and the **general settings**: reversing interval, outdoor sensors, time of day, summer temperature, reconnecting and language.
+- **Units without a zone** with their manual controls.
+- **Log**, newest messages first.
+
+The **language** (English or German) is in the general settings. It applies at once to the page, the names in Home Assistant and the status text; the entity IDs stay the same. Until you choose one there, the option `language` of the app is used.
+
+## Units without an own zone
+
+These units keep their native zones and are controlled by hand, as in the manufacturer's app.
+
+### Groups and names
+
+The web page shows a master together with its slaves. The units report neither their name nor their master; only the manufacturer's cloud knows both.
+
+- **Automatically:** enter e-mail and password of the manufacturer's app in the configuration. The app loads the names and zones of all units at the start and every six hours. It only reads, and it keeps the result, so that names also stay without internet. The password is stored in the configuration of the app and is only sent to `app.ambientika.eu`.
+- **Without a login:** choose the master once in the **Settings** of the slave, or enter it in the option **Units**. This is for display only. Which master a slave really follows was decided in the manufacturer's app.
+
+### Controls
+
+Which values can be set depends on the operating mode, as in the manufacturer's app:
+
+| Operating mode | Can be set |
+|---|---|
+| Smart | Twilight sensor |
+| Automatic | Humidity threshold, twilight sensor |
+| Surveillance | Humidity threshold |
+| Heat recovery, extraction, intake, both flow modes | Fan speed |
+| Night, away, timed extraction | – |
+
+Slaves follow their master and have no controls.
+
+## Silent commands
+
+Units confirm commands with a beep. The cloud adds one byte with the state of the schedule to its commands. This server uses it to mark commands as actions of a schedule, and the units then stay silent. **This is confirmed with firmware 1.1.13 and 1.1.14.** If a unit beeps anyway, this test helps:
+
+1. Open the **Settings** of the unit in the web page. The unit must not be controlled by a zone at that moment.
+2. Send the four flags one after the other and listen.
+3. Choose the silent one as **Command flag**. It stays saved.
+
+| Flag | Last byte |
+|---|---|
+| `none` | missing (command with 13 bytes) |
 | `not_available` | 0 |
-| `schedule_off` | 1, wie bei normalen Cloud-Befehlen |
+| `schedule_off` | 1, as in normal commands of the cloud |
 | `schedule_on` | 2 |
 
-`auto` verwendet `schedule_on` bei Geräten, die einen Status mit 22 Byte senden (Firmware ab etwa 1.1.13), sonst `none`. Mehrere Änderungen innerhalb von 0,3 Sekunden werden zu einem Befehl zusammengefasst.
+`auto` uses `schedule_on` for units that send a status with 22 bytes (firmware from about 1.1.13), otherwise `none`. Several changes within 0.3 seconds become one command.
 
-## Entitäten
+Taking a unit out of its native zone, or putting it back, probably beeps once. No silent way is known for that.
 
-Nur für Master: Klima, Lüftung, Betriebsart, Feuchteziel, Dämmerungssensor (falls vorhanden), Befehlskennung, Filterstatus zurücksetzen.
+## Entities
 
-Für alle Geräte: Temperatur, Luftfeuchtigkeit, Taupunkt, absolute Feuchte, Luftqualität, Filterstatus, Lüfterstufe, Signalstärke, Geräterolle, Firmware, Eingeschaltet, Feuchtealarm, Filter prüfen, Nacht erkannt, Zeitplan, Lokale Verbindung.
+All entities appear by themselves through MQTT discovery.
 
-Die Betriebsarten heißen wie in der Integration ha-ambientika-ventilation: `smart`, `auto`, `heat_recovery`, `night`, `away`, `surveillance`, `timed_extraction`, `extraction`, `intake`, `master_slave_flow`, `slave_master_flow`, `off`.
+**Every unit:**
 
-Lüfter in eigenen Zonen haben statt der Bedienelemente vier Wunschstufen und die Luftrichtung. Jede Zone ist ein eigenes Gerät mit Programm, aktuellem Betrieb, Tageszeit und Ruhe.
+| Entity | Meaning |
+|---|---|
+| Temperature, humidity | Sensors in the airflow of the unit |
+| Dew point, absolute humidity | Calculated from both |
+| Air quality | From very good to bad, if the unit reports it |
+| Fan speed | Present speed |
+| Operating mode (reported) | Mode that the unit reports |
+| Power | On or off |
+| Humidity alarm | Set by the unit |
+| Filter status, check filter | State of the filter, and whether it needs attention |
+| Night detected | Twilight sensor of the unit |
+| Local connection | Whether the unit is connected to this server |
+| Signal strength, device role, schedule | For diagnosis |
+| Last operating mode, firmware versions | For diagnosis, switched off at first |
 
-Nicht enthalten sind Werte, die es nur in der Cloud gibt (Zeitplan-Kalender, Räume, Häuser) und die berechneten Laufzeit- und Energiewerte.
+**Units in an own zone, in addition:** status, airflow (from the broadcasts, so it shows what the fan really does) and the four wanted speeds.
 
-## Optionen
+**Masters that are not controlled by a zone, in addition:** climate, ventilation (fan), operating mode, humidity target and, if the unit has one, twilight sensor.
 
-- **Geräte:** Name und bei Slaves der Master, je Seriennummer. Vorrang haben Werte aus der Weboberfläche, danach die aus der Cloud. Die Seriennummer steht in der Weboberfläche und entspricht der MAC-Adresse.
-- **Außentemperatur und Außenfeuchte:** Zwei Entitäten aus Home Assistant, auch für eigene Zonen, solange dort keine anderen eingetragen sind. Der Modus Smart berücksichtigt das Außenwetter, das sonst die Cloud liefert. Der Server beantwortet damit die regelmäßigen 8-Byte-Anfragen der Lüfter; dass diese das Wetter abfragen, ist eine Vermutung.
-- **MQTT:** Nur für einen Broker, den Home Assistant nicht kennt.
-- **Protokollstufe `debug`:** Zeigt jeden Frame, hilfreich für Fehlerberichte.
-- **Rohbefehle:** Erlaubt `POST api/devices/<Seriennummer>/raw` mit `{"hex": "…"}`.
+**All masters:** command flag and reset filter status.
 
-## Sicherheit
+**Every zone** is a device of its own with program, status, current operation, time of day and quiet.
 
-Das Protokoll der Lüfter kennt weder Anmeldung noch Verschlüsselung. Die Ports 11000, 53 und 45000 bis 45015 dürfen deshalb nur im eigenen Netz erreichbar sein. Die Weboberfläche ist nur über Home Assistant erreichbar.
+The operating modes have the same names as in the integration ha-ambientika-ventilation: `smart`, `auto`, `heat_recovery`, `night`, `away`, `surveillance`, `timed_extraction`, `extraction`, `intake`, `master_slave_flow`, `slave_master_flow`, `off`.
 
-## Fehlersuche
+Not included are values that only the cloud has (calendar of the schedules, rooms, houses) and calculated running times and energy.
 
-- **Kein Lüfter erscheint:** DNS prüfen (`nslookup app.ambientika.eu`), Lüfter stromlos schalten. Manche Router beantworten interne Adressen für fremde Namen nicht (DNS-Rebind-Schutz, z. B. FRITZ!Box); dort eine Ausnahme für `app.ambientika.eu` eintragen.
-- **Lüfter erscheint, aber keine Entitäten:** Protokoll auf `MQTT:` prüfen.
-- **`Unknown bytes` im Protokoll:** Die Firmware nutzt ein unbekanntes Format. Bitte ein Issue mit diesen Zeilen öffnen.
+## Options
+
+| Option | Meaning |
+|---|---|
+| `language` | Language of the names and the web page, until you choose one in the web page |
+| `silent_commands` | Marks commands as actions of a schedule, see [Silent commands](#silent-commands) |
+| `devices` | Name and, for slaves, the master of every serial number. The serial number is the MAC address. Values from the web page come first, then those from the cloud, then these |
+| `cloud_username`, `cloud_password` | Optional login of the manufacturer's app, only for names and zones |
+| `dns_enabled`, `dns_redirect_ip`, `dns_upstream` | [DNS server of the app](#option-b-dns-server-of-the-app) |
+| `weather_temperature_entity`, `weather_humidity_entity` | Outdoor sensors. They answer the regular 8-byte requests of the units; that these ask for the weather is an assumption. Own zones use them too, as long as no others are chosen in the general settings |
+| `mqtt_host`, `mqtt_port`, `mqtt_username`, `mqtt_password` | Only for a broker that Home Assistant does not know |
+| `log_level` | `debug` shows every frame, which helps with error reports |
+| `enable_raw_commands` | Allows any frame through the API, for experiments only |
+
+Outside of Home Assistant, every option can be set as an environment variable with the prefix `AMBIENTIKA_`, for example `AMBIENTIKA_MQTT_HOST`.
+
+Zones and settings from the web page are stored in the data folder of the app and are part of its backup.
+
+## API
+
+The web page uses these addresses. All `POST` requests need JSON.
+
+| Address | Meaning |
+|---|---|
+| `GET /health` | Whether the app works |
+| `GET /api/state` | Everything the web page shows |
+| `GET /api/entities` | Entities of Home Assistant for the input fields |
+| `POST /api/zones` | Replaces all zones and general settings |
+| `POST /api/reconnect/<serial>` | Disconnects a missing unit from the Wi-Fi |
+| `POST /api/devices/<serial>/command` | Changes a unit without a zone, for example `{"operating_mode": "intake"}` |
+| `POST /api/devices/<serial>/settings` | Name, master and command flag |
+| `POST /api/devices/<serial>/test` | Beep test, `{"flag": "schedule_on"}` |
+| `POST /api/devices/<serial>/filter-reset` | Resets the filter status |
+| `POST /api/devices/<serial>/native` | Puts a unit back, `{"role": "master", "zone": "0"}` |
+| `POST /api/devices/<serial>/raw` | Sends any frame, `{"hex": "…"}`, only with `enable_raw_commands` |
+
+## Security
+
+The protocol of the units has neither a login nor encryption. The ports 11000, 53 and 45000 to 45015 must therefore only be reachable from your own network. The web page is only reachable through Home Assistant.
+
+## Troubleshooting
+
+- **No unit appears:** check the redirect, then take the unit off the power for a moment. Some routers do not answer foreign names with internal addresses (DNS rebind protection, for example FRITZ!Box); add an exception for `app.ambientika.eu` there.
+- **NAT is set up, but no unit connects:** usually the second rule is missing, see [NAT on the router](#option-c-nat-on-the-router).
+- **Units go back to the cloud after a restart of the app:** they know a second DNS server. Use NAT or block their internet access.
+- **A unit has no entities:** look for `MQTT` in the log.
+- **A unit cannot leave its native zone, "the house number is not known yet":** no broadcast has arrived. The units and Home Assistant must be in the same subnet.
+- **"… measures % and is not used as temperature":** the wrong sensor is in this field.
+- **"… does not take over …":** the unit has not confirmed a command after several attempts. Check its Wi-Fi signal.
+- **`Unknown bytes` in the log:** the firmware uses an unknown format. Please open an issue with these lines.
