@@ -10,11 +10,47 @@ $script:Periods = @('day', 'twilight', 'dark', 'quiet')
 $script:Programs = @('auto', 'pendulum', 'off', 'manual')
 $script:Reasons = @('starting', 'manual', 'off', 'pendulum', 'humidity', 'humidity_hot', 'humidity_pause', 'humid_outside', 'air_quality',
     'heat_protection', 'cooling', 'dry', 'cold')
+$script:Texts = @{
+    de = @{
+        starting = 'Startet'
+        manual = 'Lüfter werden einzeln bedient'
+        off = 'Ausgeschaltet'
+        pendulum = 'Pendelt mit Wärmerückgewinnung'
+        humidity = 'Entfeuchtet, Abluft: {0}'
+        humidity_hot = 'Entfeuchtet pendelnd, weil es draußen wärmer ist'
+        humidity_pause = 'Pendelt 30 min nach langem Entfeuchten'
+        humid_outside = 'Zu feucht, aber draußen ist die Luft noch feuchter'
+        air_quality = 'Lüftet stärker wegen schlechter Luft'
+        heat_protection = 'Pausiert, weil es draußen wärmer ist'
+        cooling = 'Kühlt mit Außenluft'
+        dry = 'Lüftet schwach, weil die Luft trocken ist'
+        cold = 'Pendelt, weil ein Raum zu kalt für direkte Außenluft ist'
+        wish_off = 'Aus, wie für diese Zeit gewünscht'
+        now = 'jetzt: {0}'; period_day = 'Tag'; period_twilight = 'Dämmerung'; period_dark = 'Nacht'; period_quiet = 'Ruhe'
+    }
+    en = @{
+        starting = 'Starting'
+        manual = 'Units are controlled one by one'
+        off = 'Switched off'
+        pendulum = 'Reversing with heat recovery'
+        humidity = 'Drying, extraction: {0}'
+        humidity_hot = 'Drying while reversing, because it is warmer outside'
+        humidity_pause = 'Reversing for 30 min after drying for long'
+        humid_outside = 'Too humid, but the outdoor air is even more humid'
+        air_quality = 'More air because of bad air quality'
+        heat_protection = 'Paused, because it is warmer outside'
+        cooling = 'Cooling with outdoor air'
+        dry = 'Low speed, because the air is dry'
+        cold = 'Reversing, because a room is too cold for direct outdoor air'
+        wish_off = 'Off, as wanted for this time'
+        now = 'now: {0}'; period_day = 'Day'; period_twilight = 'Twilight'; period_dark = 'Night'; period_quiet = 'Quiet'
+    }
+}
 $script:SettingDefaults = [ordered]@{
     light_entity = 'sun.sun'; twilight_below = 0; dark_below = -6
     outdoor_temperature_entity = ''; outdoor_humidity_entity = ''
     half_cycle = 70; summer_temperature = 23; min_temperature = 16; house_id = 0
-    reconnect_action = 'auto'; reconnect_after = 5
+    reconnect_action = 'auto'; reconnect_after = 5; language = ''
 }
 $script:ZoneDefaults = [ordered]@{
     id = ''; name = ''; program = 'auto'; quiet_entities = @(); light_entity = ''; twilight_below = 0; dark_below = -6; boost = $true; cooling = $true; air_limit = 1000; half_cycle = 0
@@ -67,6 +103,8 @@ function ConvertTo-AmbZoneConfig {
     $settings.summer_temperature = ConvertTo-AmbNumber $settings.summer_temperature 15 35 'summer_temperature'
     $settings.min_temperature = ConvertTo-AmbNumber $settings.min_temperature 0 25 'min_temperature'
     $settings.reconnect_after = ConvertTo-AmbNumber $settings.reconnect_after 2 60 'reconnect_after'
+    $settings.language = [string]$settings.language
+    if ($settings.language -cnotin '', 'de', 'en') { throw 'The language is de or en' }
     $settings.reconnect_action = ([string]$settings.reconnect_action).Trim().ToLowerInvariant()
     if ($settings.reconnect_action -notmatch '^(|off|auto|script\.[a-z0-9_]+)$') { throw 'The way to reconnect is auto, off or a script like script.reconnect_unit' }
     $settings.house_id = [long](ConvertTo-AmbNumber $settings.house_id 0 4294967295 'house_id')
@@ -551,7 +589,7 @@ function Update-AmbZone {
     $settings = $config.settings
     $State.Outdoor = Get-AmbOutdoor $State
     foreach ($zone in $config.zones) {
-        if (-not $State.ZoneRun[$zone.id]) { $State.ZoneRun[$zone.id] = @{ Memory = @{}; Light = 'day'; LightNew = $null; LightSince = $Now; Quiet = $false; Reason = 'starting'; Period = 'day'; Rooms = @(); Shown = '' } }
+        if (-not $State.ZoneRun[$zone.id]) { $State.ZoneRun[$zone.id] = @{ Memory = @{}; Light = 'day'; LightNew = $null; LightSince = $Now; Quiet = $false; Reason = 'starting'; Extract = @(); Text = ''; Period = 'day'; Rooms = @(); Shown = '' } }
         $run = $State.ZoneRun[$zone.id]
         $light = Get-AmbLight $State $zone
         # A cloud or a lamp must not change the speed for a few seconds.
@@ -565,6 +603,16 @@ function Update-AmbZone {
             $out = @($decision.extract | ForEach-Object { Get-AmbUnitName $State $_ }) -join ', '
             Write-AmbLog $State "Zone $($zone.name): $($decision.reason)$(if ($out) { ", out: $out" })"
             $run.Reason = $decision.reason
+        }
+        $run.Extract = @($decision.extract)
+        # Everything the text depends on; the units show it as well.
+        $text = Get-AmbStatusText $State $zone
+        if ($run.Text -ne $text) {
+            $run.Text = $text
+            foreach ($unit in $zone.units) {
+                $device = $null
+                if ($State.Devices.TryGetValue($unit.serial, [ref]$device) -and $device.Status) { Publish-AmbState $State $device }
+            }
         }
         if ($zone.program -ne 'manual') {
             for ($i = 0; $i -lt $zone.units.Count; $i++) {
@@ -698,6 +746,28 @@ function Update-AmbLostUnit {
 #endregion
 #region Home Assistant
 
+function Get-AmbLanguage {
+    <# Setting of the web page, otherwise the option of the app. #>
+    param([Parameter(Mandatory)][hashtable]$State)
+    $language = if ($State.ZoneConfig -and $State.ZoneConfig.settings.language) { $State.ZoneConfig.settings.language } else { [string]$State.Config.language }
+    if ($script:Texts.ContainsKey($language)) { return $language }
+    return 'en'
+}
+
+function Get-AmbStatusText {
+    <# One sentence: what a zone, or one unit of it, does and why. #>
+    param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][hashtable]$Zone, [AllowNull()][hashtable]$Unit)
+    $texts = $script:Texts[(Get-AmbLanguage $State)]
+    $run = $State.ZoneRun[$Zone.id]
+    if (-not $run) { return $texts.starting }
+    $key = $run.Reason
+    if ($Unit -and $Zone.program -notin 'off', 'manual' -and $Unit.speeds[$run.Period] -eq 'off') { $key = 'wish_off' }
+    $names = @($run.Extract | ForEach-Object { Get-AmbUnitName $State $_ }) -join ', '
+    $text = "$($texts[$key].Replace('{0}', $names)) · $($texts.now.Replace('{0}', $texts["period_$($run.Period)"]))"
+    # Home Assistant takes at most 255 characters as a state.
+    return $text.Substring(0, [Math]::Min(255, $text.Length))
+}
+
 function Get-AmbZonePayload {
     param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][hashtable]$Zone)
     $run = $State.ZoneRun[$Zone.id]
@@ -706,18 +776,20 @@ function Get-AmbZonePayload {
         reason  = if ($run) { $run.Reason } else { 'starting' }
         light   = if ($run) { $run.Light } else { 'day' }
         quiet   = if ($run -and $run.Quiet) { 'ON' } else { 'OFF' }
+        status_text = Get-AmbStatusText $State $Zone
     }
 }
 
 function Get-AmbZoneDiscovery {
     param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][hashtable]$Zone)
     $c = $State.Config
-    $german = $c.language -eq 'de'
+    $german = (Get-AmbLanguage $State) -eq 'de'
     $key = "zone_$($Zone.id)"
     $base = "$($c.base_topic)/$key"
     $result = [ordered]@{}
     foreach ($entity in @(
             , @('select', 'program', 'Programm', 'Program', @{ options = $script:Programs; icon = 'mdi:hvac'; command_topic = "$base/set/program" })
+            , @('sensor', 'status_text', 'Status', 'Status', @{ icon = 'mdi:text-box-outline' })
             , @('sensor', 'reason', 'Aktueller Betrieb', 'Current operation', @{ device_class = 'enum'; options = $script:Reasons; icon = 'mdi:information-outline' })
             , @('sensor', 'light', 'Tageszeit', 'Time of day', @{ device_class = 'enum'; options = @('day', 'twilight', 'dark'); icon = 'mdi:theme-light-dark' })
             , @('binary_sensor', 'quiet', 'Ruhe', 'Quiet', @{ icon = 'mdi:sleep' })

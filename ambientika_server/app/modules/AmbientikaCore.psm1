@@ -5,7 +5,7 @@
 #>
 Set-StrictMode -Version 3.0
 
-$script:Version = '0.8.2'
+$script:Version = '0.9.0'
 # Settings that the official app offers in each mode; all other modes take none.
 $script:ModeSettings = @{
     smart             = @('light_sensor_level')
@@ -596,6 +596,7 @@ function Get-AmbStatePayload {
         address             = $Device.Address
         airflow             = if ($air) { $air.direction } else { $null }
     }
+    $payload.status_text = if ($found) { Get-AmbStatusText $State $found.Zone $found.Unit } else { $null }
     if ($found) { foreach ($period in $found.Unit.speeds.Keys) { $payload["speed_$period"] = $found.Unit.speeds[$period] } }
     return $payload
 }
@@ -612,7 +613,7 @@ function Get-AmbDiscovery {
     $config = $State.Config
     $serial = $Device.Serial
     $base = "$($config.base_topic)/$serial"
-    $german = $config.language -eq 'de'
+    $german = (Get-AmbLanguage $State) -eq 'de'
     $managed = Test-AmbManaged $State $serial
     $isMaster = Test-AmbMaster $Device
     # Units in an own zone are controlled there and not by hand.
@@ -671,6 +672,7 @@ function Get-AmbDiscovery {
         , @('sensor', 'radio_firmware', 'Funk-Firmware', 'Radio firmware', $false, @{ entity_category = 'diagnostic'; enabled_by_default = $false })
         , @('sensor', 'micro_firmware', 'Controller-Firmware', 'Controller firmware', $false, @{ entity_category = 'diagnostic'; enabled_by_default = $false })
         , @('sensor', 'radio_at_firmware', 'Funk-AT-Firmware', 'Radio AT firmware', $false, @{ entity_category = 'diagnostic'; enabled_by_default = $false })
+        , @('sensor', 'status_text', 'Status', 'Status', 'zoned', @{ icon = 'mdi:text-box-outline' })
         , @('sensor', 'airflow', 'Luftrichtung', 'Airflow', 'own', @{ device_class = 'enum'; options = @('stopped', 'extraction', 'intake', 'unknown'); icon = 'mdi:swap-horizontal' })
         , @('select', 'speed_day', 'Wunschstufe Tag', 'Wanted speed by day', 'managed', @{ options = @('off') + $script:Speeds; icon = 'mdi:weather-sunny'; entity_category = 'config'; command_topic = "$base/set/speed_day" })
         , @('select', 'speed_twilight', 'Wunschstufe Dämmerung', 'Wanted speed at twilight', 'managed', @{ options = @('off') + $script:Speeds; icon = 'mdi:weather-sunset'; entity_category = 'config'; command_topic = "$base/set/speed_twilight" })
@@ -686,7 +688,7 @@ function Get-AmbDiscovery {
     $result = [ordered]@{}
     foreach ($entity in $entities) {
         $platform, $key, $de, $en, $condition, $extra = $entity
-        $wanted = switch ([string]$condition) { 'True' { $master } 'master' { $isMaster } 'managed' { $managed } 'own' { $own } default { $true } }
+        $wanted = switch ([string]$condition) { 'True' { $master } 'master' { $isMaster } 'managed' { $managed } 'own' { $own } 'zoned' { $null -ne (Get-AmbUnitZone $State $serial) } default { $true } }
         $topic = "$($config.discovery_prefix)/$platform/ambientika_$serial/$key/config"
         if (-not $wanted -or ($key -eq 'light_sensor_level' -and -not $Device.LightSensor)) { $result[$topic] = $null; continue }
         $payload = [ordered]@{
@@ -707,7 +709,7 @@ function Get-AmbDiscovery {
 function Get-AmbAnnounceKey {
     <# Everything that decides which entities a unit has. #>
     param([hashtable]$State, [hashtable]$Device)
-    return "$($Device.Status.device_role)/$($Device.LightSensor)/$(Test-AmbManaged $State $Device.Serial)/$((Get-AmbUnitSetting $State $Device.Serial air_zone) -ne '')"
+    return "$($Device.Status.device_role)/$($Device.LightSensor)/$(Test-AmbManaged $State $Device.Serial)/$($null -ne (Get-AmbUnitZone $State $Device.Serial))/$((Get-AmbUnitSetting $State $Device.Serial air_zone) -ne '')"
 }
 
 function Publish-AmbDiscovery {
@@ -999,7 +1001,7 @@ function Get-AmbOverview {
     param([Parameter(Mandatory)][hashtable]$State)
     return @{
         version      = $script:Version
-        language     = $State.Config.language
+        language     = Get-AmbLanguage $State
         mqtt         = $State.MqttStatus
         dns          = $State.DnsStatus
         control      = Get-AmbZoneOverview $State

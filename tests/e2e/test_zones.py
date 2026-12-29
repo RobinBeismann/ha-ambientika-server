@@ -109,6 +109,7 @@ def test_whole_zone(zone_app, pair, ha):
     assert len(bath.setups) == len(office.setups) == 1
 
     # Home Assistant shows and controls the zone.
+    wait_for(lambda: [s["state"] for s in ha.states().values() if s["state"].startswith("Entfeuchtet, Abluft: ") and s["state"].endswith("jetzt: Ruhe")][2:], 20, "status text of both units and the zone")
     program = wait_for(lambda: next(e for e, s in ha.states().items() if e.startswith("select.") and "bad" in e and s["state"] == "auto"), 20)
     ha.call("select.select_option", program, option="off")
     wait_for(lambda: bath.mode == office.mode == OFF, 15, "switched off")

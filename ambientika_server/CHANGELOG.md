@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.0
+
+- The language can be changed in the web page without a restart. It applies to the page, the names in Home Assistant and the status text.
+- New sensor `Status` for every unit and every zone: one sentence that says what it does and why.
+
 ## 0.8.2
 
 - Reconnecting with UniFi works with the default options of the integration: units are found by the MAC of their own device.

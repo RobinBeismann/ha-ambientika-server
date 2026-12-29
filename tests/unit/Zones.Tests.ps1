@@ -469,3 +469,55 @@ Describe 'Units that do not come back' {
         (ConvertTo-AmbZoneConfig @{ settings = @{ reconnect_action = 'script.kick' } }).settings.reconnect_action | Should -Be 'script.kick'
     }
 }
+
+Describe 'Language and status text' {
+    BeforeEach {
+        $s = NewState @{ quiet_entities = 'binary_sensor.bed' } @{ 'sun.sun#elevation' = -20; 'sensor.bath' = '30'; 'sensor.office' = '40'; 'binary_sensor.bed' = 'off' }
+        OwnZone $s
+        Status $s $bath -Response ([ZoneResponse]::new()); Status $s $office -Response ([ZoneResponse]::new())
+        Set-AmbUnitSetting $s $bath @{ name = 'Bad' }
+        Update-AmbZone $s
+    }
+    It 'says what happens and why, in both languages' {
+        $zone = $s.ZoneConfig.zones[0]
+        Get-AmbStatusText $s $zone | Should -Be 'Lüftet schwach, weil die Luft trocken ist · jetzt: Nacht'
+        $s.ZoneConfig.settings.language = 'en'
+        Get-AmbStatusText $s $zone | Should -Be 'Low speed, because the air is dry · now: Night'
+    }
+    It 'names the room that blows out' {
+        $s.Values.Data['sensor.bath'] = '90'
+        Update-AmbZone $s
+        Get-AmbStatusText $s $s.ZoneConfig.zones[0] | Should -Be 'Entfeuchtet, Abluft: Bad · jetzt: Nacht'
+    }
+    It 'tells when only this unit is off' {
+        $s.Values.Data['binary_sensor.bed'] = 'on'
+        Update-AmbZone $s
+        (Get-AmbStatePayload $s $s.Devices[$bath]).status_text | Should -Be 'Aus, wie für diese Zeit gewünscht · jetzt: Ruhe'
+        (Get-AmbStatePayload $s $s.Devices[$office]).status_text | Should -Match '^Lüftet schwach'
+    }
+    It 'publishes a new text for every unit at once' {
+        $m = $null; while ($s.Outbox.TryDequeue([ref]$m)) { }
+        $s.Values.Data['sensor.bath'] = '50'
+        Update-AmbZone $s
+        $all = @{}; while ($s.Outbox.TryDequeue([ref]$m)) { $all[$m.Topic] = $m.Payload }
+        foreach ($serial in $bath, $office) { ($all["ambientika/$serial/state"] | ConvertFrom-Json).status_text | Should -Match '^Pendelt' }
+        ($all['ambientika/zone_z1/state'] | ConvertFrom-Json).status_text | Should -Match '^Pendelt'
+    }
+    It 'has a text for every reason in every language' {
+        foreach ($language in 'de', 'en') {
+            $s.ZoneConfig.settings.language = $language
+            foreach ($reason in Get-AmbZoneOption reasons) { $s.ZoneRun['z1'].Reason = $reason; Get-AmbStatusText $s $s.ZoneConfig.zones[0] | Should -Match '^.{4,} · ' }
+        }
+    }
+    It 'renames the entities at once when the language changes' {
+        $m = $null; while ($s.Outbox.TryDequeue([ref]$m)) { }
+        $c = $s.ZoneConfig | ConvertTo-Json -Depth 8 | ConvertFrom-Json -AsHashtable; $c.settings.language = 'en'
+        Set-AmbZoneConfig $s $c
+        $all = @{}; while ($s.Outbox.TryDequeue([ref]$m)) { $all[$m.Topic] = $m.Payload }
+        ($all["homeassistant/sensor/ambientika_$bath/airflow/config"] | ConvertFrom-Json).name | Should -Be 'Airflow'
+        ($all['homeassistant/select/ambientika_zone_z1/program/config'] | ConvertFrom-Json).name | Should -Be 'Program'
+        $all["homeassistant/sensor/ambientika_$bath/status_text/config"] | Should -Not -BeNullOrEmpty
+        (Get-AmbOverview $s).language | Should -Be 'en'
+        { ConvertTo-AmbZoneConfig @{ settings = @{ language = 'fr' } } } | Should -Throw
+    }
+}

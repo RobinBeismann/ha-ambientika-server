@@ -63,6 +63,12 @@ Je Lüfter lassen sich mehrere Feuchtesensoren (der höchste Wert zählt), ein T
 
 Die Lüfter selbst haben keinen Außensensor. Ihr einziger Sensor zeigt auch nach langer Zuluft eine Mischung mit der Raumluft (gemessen: 13 °C bei 9 °C draußen und 19 °C im Raum) und wird dafür nicht verwendet.
 
+### Sprache und Statustext
+
+Die Sprache (Deutsch oder Englisch) steht in den **allgemeinen Einstellungen** und gilt sofort für die Weboberfläche, die Namen in Home Assistant und den Statustext. Solange dort nichts gewählt ist, gilt die Option `language` der App.
+
+Jeder Lüfter und jede Zone hat in Home Assistant einen Sensor **Status**, zum Beispiel „Lüftet schwach, weil die Luft trocken ist · jetzt: Nacht“. Der Text hängt von der Sprache ab. Für Automationen ist deshalb **Aktueller Betrieb** der Zone besser geeignet, dessen Werte gleich bleiben.
+
 ### Pendelintervall
 
 Wie lange die Lüfter in eine Richtung blasen, steht in den **allgemeinen Einstellungen** (50 bis 600 s, Standard 70 s). Eine Zone kann in ihren Einstellungen davon abweichen. Der Richtungswechsel selbst dauert etwa 10 s.
