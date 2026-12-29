@@ -15,18 +15,27 @@ env:
   PODE_IMAGE: ${{ inputs.pode_image || 'badgerati/pode:latest' }}
 jobs:
   unit:
-    name: Unit tests in the Pode image
-    runs-on: ubuntu-latest
+    name: Unit tests (${{ matrix.arch }})
+    strategy: &architectures
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-latest }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+      - name: Build the app image
+        run: docker build --build-arg PODE_IMAGE="$PODE_IMAGE" -t ambientika-server ambientika_server
       - name: Show versions
-        run: docker run --rm "$PODE_IMAGE" pwsh -NoProfile -c '"PowerShell $($PSVersionTable.PSVersion)"; Get-Module -ListAvailable Pode | Format-Table Name, Version'
+        run: docker run --rm ambientika-server pwsh -NoProfile -c '"PowerShell $($PSVersionTable.PSVersion) on $([Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture)"; Get-Module -ListAvailable Pode | Format-Table Name, Version'
       - name: Pester
-        run: docker run --rm -v "$PWD:/repo" -w /repo "$PODE_IMAGE" pwsh -NoProfile -File tests/Invoke-UnitTests.ps1
+        run: docker run --rm -v "$PWD:/repo" -w /repo ambientika-server pwsh -NoProfile -File tests/Invoke-UnitTests.ps1
   e2e:
-    name: Simulated units and real Home Assistant
-    runs-on: ubuntu-latest
+    name: Simulated units and real Home Assistant (${{ matrix.arch }})
+    strategy: *architectures
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7

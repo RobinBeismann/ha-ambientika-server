@@ -1,4 +1,4 @@
-<# Run the unit tests; used by the workflow inside the Pode image. #>
+<# Run the unit tests; used by the workflow inside the app image. #>
 $ErrorActionPreference = 'Stop'
 if (-not (Get-Module -ListAvailable Pester | Where-Object Version -GE '5.5')) {
     Install-Module Pester -MinimumVersion 5.5 -MaximumVersion 5.99 -Force -SkipPublisherCheck -Scope CurrentUser
