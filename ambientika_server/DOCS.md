@@ -309,8 +309,6 @@ Not included are values that only the cloud has (calendar of the schedules, room
 | `log_level` | `debug` shows every frame, which helps with error reports |
 | `enable_raw_commands` | Allows any frame through the API, for experiments only |
 
-Outside of Home Assistant, every option can be set as an environment variable with the prefix `AMBIENTIKA_`, for example `AMBIENTIKA_MQTT_HOST`.
-
 Zones and settings from the web page are stored in the data folder of the app and are part of its backup.
 
 ## API

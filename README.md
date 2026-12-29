@@ -37,7 +37,7 @@ Units ──TCP 11000──▶ Ambientika Server ──MQTT──▶ Home Assist
 
 You need:
 
-- Home Assistant OS on x86-64
+- Home Assistant OS on 64-bit hardware: `amd64` (PC, NUC, virtual machine) or `aarch64` (for example Raspberry Pi 4 or 5, Home Assistant Green)
 - an MQTT broker, for example the Mosquitto app
 - units that were already set up with the manufacturer's app
 - a way to redirect the units: DNS, NAT or both
@@ -46,10 +46,6 @@ Add the repository, install **Ambientika Server** and follow the [documentation]
 
 > **Redirecting with NAT?** When the units and Home Assistant are in the same subnet, a destination NAT rule alone is not enough. Home Assistant would answer the unit directly, and the unit drops the answer. You also need source NAT (masquerade). See [NAT on the router](ambientika_server/DOCS.md#option-c-nat-on-the-router).
 
-### Without Home Assistant OS
-
-The [docker-compose.yml](docker-compose.yml) runs the server directly on the official Pode image, with any MQTT broker. Sensors from Home Assistant, the DNS server and reconnecting lost units are not available there.
-
 ## Tests
 
 | Level | What | Run it locally |
@@ -57,7 +53,7 @@ The [docker-compose.yml](docker-compose.yml) runs the server directly on the off
 | Unit | Protocol, MQTT, zone logic, commands, discovery, app files (Pester) | `pwsh tests/Invoke-UnitTests.ps1` |
 | End to end | Simulated units ↔ app ↔ Mosquitto ↔ real Home Assistant (pytest) | In a virtual environment with Python 3.14: `pip install -r tests/e2e/requirements.txt && pytest tests/e2e` |
 
-GitHub runs everything on every change. Every six hours it also checks for a new `badgerati/pode:latest` image. If there is one, all tests run with it, and a failure opens an issue. The frames in `tests/fixtures` come from recordings that other projects have published.
+GitHub runs everything on every change, on `amd64` and on `aarch64`. Every six hours it also checks for a new `badgerati/pode:latest` image. If there is one, all tests run with it, and a failure opens an issue. The frames in `tests/fixtures` come from recordings that other projects have published.
 
 ## Thanks
 

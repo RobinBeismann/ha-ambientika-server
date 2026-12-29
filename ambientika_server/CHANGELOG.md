@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.0
+
+- Runs on 64-bit ARM (aarch64) as well, for example on a Raspberry Pi 4 or 5 or a Home Assistant Green.
+- The standalone Docker Compose setup was removed. The app needs Home Assistant OS.
+
 ## 0.9.0
 
 - The language can be changed in the web page without a restart. It applies to the page, the names in Home Assistant and the status text.

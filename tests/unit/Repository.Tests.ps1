@@ -15,6 +15,12 @@ Describe 'App files' {
         foreach ($p in '11000/tcp: 11000', '53/udp: 53', '53/tcp: 53', '45000/udp: 45000', '45015/udp: 45015') { $config | Should -Match "(?m)^  $p`$" }
     }
     It 'is based on the official Pode image' { Get-Content "$app/Dockerfile" -Raw | Should -Match '(?m)^ARG PODE_IMAGE=badgerati/pode:' }
+    It 'supports every architecture of Home Assistant, in the configuration and in the image' {
+        [regex]::Match($config, '(?m)^arch:\n((  - .+\n)+)').Groups[1].Value | Should -Be "  - aarch64`n  - amd64`n"
+        $dockerfile = Get-Content "$app/Dockerfile" -Raw
+        foreach ($stage in 'amd64', 'arm64') { $dockerfile | Should -Match "(?m)^FROM .+ AS base-$stage$" }
+        $dockerfile | Should -Match 'io\.hass\.arch="aarch64\|amd64"'
+    }
     It 'has no Pode timer named like a property of a hashtable' {
         # Pode reads its timers with .Values, a timer of that name would hide all others.
         Get-Content "$app/app/server.ps1" -Raw | Should -Not -Match "-Name '(values|keys|count)'"
