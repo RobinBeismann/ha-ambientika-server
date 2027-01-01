@@ -175,7 +175,7 @@ Every unit has a wanted speed for four situations: off, low, medium or high.
 
 ### Presence mode
 
-In the **settings of the zone** you choose any number of entities. The mode is active while **at least one** of them is on, and it ends when all of them are off. Every unit of the zone then runs at its wanted speed for **Presence**, whatever the time of day.
+Under **Presence mode** in the zone you choose any number of entities. The mode is active while **at least one** of them is on, and it ends when all of them are off. Every unit of the zone then runs at its wanted speed for **Presence**, whatever the time of day.
 
 - Suitable are lights, groups, presence, motion and bed sensors, switches, input booleans, schedules, persons and device trackers. The states `on`, `home`, `occupied`, `detected`, `true` and `1` count as on.
 - Example: with the ceiling light, the floor lamp and the reading lamp of the living room, the zone is in presence mode as soon as one of the three is switched on.
@@ -221,13 +221,16 @@ This only repairs the result. To keep units away from the cloud, use [NAT](#opti
 
 ## Web page
 
-Open it with **Open web UI** or from the sidebar. It shows, from top to bottom:
+Open it with **Open web UI** or from the sidebar. It has two tabs.
+
+**Zones** shows, from top to bottom:
 
 - **Missing units**, if there are any.
-- **Zones:** program, status, airflow, room values, wanted speeds, sensors and all other settings.
-- **New zone** and the **general settings**: reversing interval, outdoor sensors, time of day, summer temperature, reconnecting and language.
+- **Zones**, collapsed at first, with status, airflow and room values. Click a zone to open it. Inside are the program, the wanted speeds and sensors of every unit, the presence mode, the settings of the zone (name, units, interval, limits, deleting), all values, and the names of the units.
+- **New zone**, if there are units without a zone.
 - **Units without a zone** with their manual controls.
-- **Log**, newest messages first.
+
+**General settings** apply to all zones: outdoor air, time of day, ventilation (reversing interval, summer and minimum temperature), connection (reconnecting) and language. The **log** is below them, newest messages first.
 
 The **language** (English or German) is in the general settings. It applies at once to the page, the names in Home Assistant and the status text; the entity IDs stay the same. Until you choose one there, the option `language` of the app is used.
 

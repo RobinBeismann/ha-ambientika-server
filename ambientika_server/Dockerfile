@@ -10,7 +10,7 @@ COPY --from=base-amd64 /usr/local/share/powershell/Modules/Pode /usr/local/share
 
 # BuildKit sets TARGETARCH to amd64 or arm64.
 FROM base-${TARGETARCH}
-LABEL io.hass.type="app" io.hass.arch="aarch64|amd64" io.hass.version="0.12.0"
+LABEL io.hass.type="app" io.hass.arch="aarch64|amd64" io.hass.version="0.13.0"
 RUN apt-get update && apt-get install -y --no-install-recommends dnsmasq-base && rm -rf /var/lib/apt/lists/*
 COPY app /app
 EXPOSE 11000 8099 53/udp 53/tcp 45000-45015/udp

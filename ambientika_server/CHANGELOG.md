@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.13.0
+
+- The web page has two tabs: **Zones** and **General settings**, which are sorted by topic. The log is in the second one.
+- Zones are collapsed at first and show their status, airflow and room values. A click opens the program, wanted speeds and settings.
+- **New zone** only appears if there are units without a zone.
+- The presence mode has a section of its own. Units are removed from a zone in the settings of the zone.
+
 ## 0.12.0
 
 - Presence mode: two delays per zone in minutes. It can start only after an entity has been on for a while, and stay active for a while after the last one was switched off. Both are 0 at first, as before.
