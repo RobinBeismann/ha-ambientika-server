@@ -25,7 +25,7 @@ Units ──TCP 11000──▶ Ambientika Server ──MQTT──▶ Home Assist
 | [Summer mode and cooling](ambientika_server/DOCS.md#what-automatic-does) | Keeps warm air out and cools with outdoor air when that helps |
 | [Room sensors](ambientika_server/DOCS.md#room-sensors) | Humidity, temperature and CO₂ from Home Assistant, otherwise from the unit |
 | [Outdoor sensors](ambientika_server/DOCS.md#outdoor-sensors) | Per unit, general, or from the weather service |
-| [Wanted fan speed](ambientika_server/DOCS.md#wanted-fan-speed) | Per unit for day, twilight, night and quiet, for example with a bed sensor |
+| [Wanted fan speed](ambientika_server/DOCS.md#wanted-fan-speed) | Per unit for day, twilight, night and [presence](ambientika_server/DOCS.md#presence-mode), for example while one of several lights is on |
 | [Reconnecting lost units](ambientika_server/DOCS.md#units-that-do-not-come-back) | Lets UniFi, Omada or an own script throw a stuck unit out of the Wi-Fi |
 | [Built-in DNS server](ambientika_server/DOCS.md#option-b-dns-server-of-the-app) | For routers that cannot redirect names |
 | [Web page](ambientika_server/DOCS.md#web-page) | Zones, manual control, all values and the log, in English or German |

@@ -297,7 +297,18 @@ Describe 'Control of the units' {
         }
         { Set-AmbZoneConfig $s (Config @{ half_cycle = 20 }) } | Should -Throw
     }
-    It 'gets quiet when somebody is in bed' {
+    It 'is in presence mode while at least one of several lights is on: <Lights>' -ForEach @(
+        @{ Lights = 'off', 'off', 'off'; Active = $false }, @{ Lights = 'off', 'on', 'off'; Active = $true }
+        @{ Lights = 'on', 'on', 'on'; Active = $true }, @{ Lights = 'unavailable', 'off', 'on'; Active = $true }
+        @{ Lights = 'unavailable', $null, 'off'; Active = $false }
+    ) {
+        Set-AmbZoneConfig $s (Config @{ quiet_entities = @('light.a', 'light.b', 'light.c') })
+        foreach ($i in 0..2) { $s.Values.Data["light.$('abc'[$i])"] = $Lights[$i] }
+        Update-AmbZone $s $t
+        $s.ZoneRun['z1'].Period | Should -Be $(if ($Active) { 'quiet' } else { 'day' })
+        (Get-AmbZonePayload $s $s.ZoneConfig.zones[0]).quiet | Should -Be $(if ($Active) { 'ON' } else { 'OFF' })
+    }
+    It 'runs at the speed for presence when somebody is in bed' {
         $s.Values.Data['binary_sensor.bed'] = 'on'
         Update-AmbZone $s $t
         $s.Devices[$bath].Target.Mode | Should -Be 'off'
@@ -492,7 +503,7 @@ Describe 'Language and status text' {
     It 'tells when only this unit is off' {
         $s.Values.Data['binary_sensor.bed'] = 'on'
         Update-AmbZone $s
-        (Get-AmbStatePayload $s $s.Devices[$bath]).status_text | Should -Be 'Aus, wie für diese Zeit gewünscht · jetzt: Ruhe'
+        (Get-AmbStatePayload $s $s.Devices[$bath]).status_text | Should -Be 'Aus, wie für diese Zeit gewünscht · jetzt: Anwesenheit'
         (Get-AmbStatePayload $s $s.Devices[$office]).status_text | Should -Match '^Lüftet schwach'
     }
     It 'publishes a new text for every unit at once' {

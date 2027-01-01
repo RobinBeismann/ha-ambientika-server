@@ -6,6 +6,7 @@
 Set-StrictMode -Version 3.0
 
 $script:Speeds = @('low', 'medium', 'high')
+# 'quiet' is the presence mode; the key kept its first name so that settings and entities stay the same.
 $script:Periods = @('day', 'twilight', 'dark', 'quiet')
 $script:Programs = @('auto', 'pendulum', 'off', 'manual')
 $script:Reasons = @('starting', 'manual', 'off', 'pendulum', 'humidity', 'humidity_hot', 'humidity_pause', 'humid_outside', 'air_quality',
@@ -26,7 +27,7 @@ $script:Texts = @{
         dry = 'Lüftet schwach, weil die Luft trocken ist'
         cold = 'Pendelt, weil ein Raum zu kalt für direkte Außenluft ist'
         wish_off = 'Aus, wie für diese Zeit gewünscht'
-        now = 'jetzt: {0}'; period_day = 'Tag'; period_twilight = 'Dämmerung'; period_dark = 'Nacht'; period_quiet = 'Ruhe'
+        now = 'jetzt: {0}'; period_day = 'Tag'; period_twilight = 'Dämmerung'; period_dark = 'Nacht'; period_quiet = 'Anwesenheit'
     }
     en = @{
         starting = 'Starting'
@@ -43,7 +44,7 @@ $script:Texts = @{
         dry = 'Low speed, because the air is dry'
         cold = 'Reversing, because a room is too cold for direct outdoor air'
         wish_off = 'Off, as wanted for this time'
-        now = 'now: {0}'; period_day = 'Day'; period_twilight = 'Twilight'; period_dark = 'Night'; period_quiet = 'Quiet'
+        now = 'now: {0}'; period_day = 'Day'; period_twilight = 'Twilight'; period_dark = 'Night'; period_quiet = 'Presence'
     }
 }
 $script:SettingDefaults = [ordered]@{
@@ -595,6 +596,7 @@ function Update-AmbZone {
         # A cloud or a lamp must not change the speed for a few seconds.
         if ($light -ne $run.LightNew) { $first = $null -eq $run.LightNew; $run.LightNew = $light; $run.LightSince = $Now; if ($first -and $light) { $run.Light = $light } }
         elseif ($light -and $light -ne $run.Light -and ($Now - $run.LightSince).TotalSeconds -ge 60) { $run.Light = $light }
+        # One sensor is enough, whatever the others say.
         $run.Quiet = [bool]@($zone.quiet_entities | Where-Object { "$(Get-AmbValue $State $_)" -in 'on', 'true', 'home', 'occupied', 'detected', '1' }).Count
         $run.Period = if ($run.Quiet) { 'quiet' } else { $run.Light }
         $run.Rooms = @(foreach ($unit in $zone.units) { Get-AmbRoom $State $unit })
@@ -792,7 +794,7 @@ function Get-AmbZoneDiscovery {
             , @('sensor', 'status_text', 'Status', 'Status', @{ icon = 'mdi:text-box-outline' })
             , @('sensor', 'reason', 'Aktueller Betrieb', 'Current operation', @{ device_class = 'enum'; options = $script:Reasons; icon = 'mdi:information-outline' })
             , @('sensor', 'light', 'Tageszeit', 'Time of day', @{ device_class = 'enum'; options = @('day', 'twilight', 'dark'); icon = 'mdi:theme-light-dark' })
-            , @('binary_sensor', 'quiet', 'Ruhe', 'Quiet', @{ icon = 'mdi:sleep' })
+            , @('binary_sensor', 'quiet', 'Anwesenheitsmodus', 'Presence mode', @{ icon = 'mdi:account-check' })
         )) {
         $platform, $name, $de, $en, $extra = $entity
         $payload = [ordered]@{
@@ -825,7 +827,7 @@ function Get-AmbEntityList {
     param([Parameter(Mandatory)][hashtable]$State)
     $c = $State.Config
     if (-not $c.supervisor_token) { return , @() }
-    $template = "{% set ns = namespace(l=[]) %}{% for s in states if s.domain in ['sensor', 'binary_sensor', 'input_boolean', 'input_number', 'input_select', 'person', 'weather', 'sun', 'switch', 'schedule'] %}" +
+    $template = "{% set ns = namespace(l=[]) %}{% for s in states if s.domain in ['sensor', 'binary_sensor', 'input_boolean', 'input_number', 'input_select', 'person', 'weather', 'sun', 'switch', 'schedule', 'light', 'group', 'device_tracker'] %}" +
     "{% set ns.l = ns.l + [[s.entity_id, s.name, s.attributes.device_class | default('', true)]] %}{% endfor %}{{ ns.l | to_json }}"
     $answer = Invoke-RestMethod "$($c.supervisor_url)/core/api/template" -Method Post -ContentType 'application/json' -TimeoutSec 15 `
         -Headers @{ Authorization = "Bearer $($c.supervisor_token)" } -Body (@{ template = $template } | ConvertTo-Json)

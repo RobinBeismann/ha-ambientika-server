@@ -167,11 +167,20 @@ Every unit has a wanted speed for four situations: off, low, medium or high.
 | **Day** | The sun is above the horizon |
 | **Twilight** | The sun is less than 6° below the horizon |
 | **Night** | The sun is lower than that |
-| **Quiet** | One of the chosen sensors is on, for example a bed sensor. This comes before the time of day |
+| **Presence** | At least one of the chosen entities is on. This comes before the time of day, see [Presence mode](#presence-mode) |
 
 - The time of day comes from `sun.sun`. A brightness sensor in lux with your own limits works as well, for all zones or for one zone. A new time of day must last one minute, so that a cloud or a lamp changes nothing.
 - The twilight sensor of the units is not used, because it can only be set in Smart and Automatic.
-- By day, humid or bad air raises the speed by one step. This can be switched off for every zone. At twilight, at night and when it is quiet, the units never run faster than wanted.
+- By day, humid or bad air raises the speed by one step. This can be switched off for every zone. At twilight, at night and in presence mode, the units never run faster than wanted.
+
+### Presence mode
+
+In the **settings of the zone** you choose any number of entities. The mode is active while **at least one** of them is on, and it ends when all of them are off. Every unit of the zone then runs at its wanted speed for **Presence**, whatever the time of day.
+
+- Suitable are lights, groups, presence, motion and bed sensors, switches, input booleans, schedules, persons and device trackers. The states `on`, `home`, `occupied`, `detected`, `true` and `1` count as on.
+- Example: with the ceiling light, the floor lamp and the reading lamp of the living room, the zone is in presence mode as soon as one of the three is switched on.
+- An entity that is not available counts as off. Without any entity the mode is never used.
+- In the API and in the entity IDs of older installations the mode is still called `quiet`.
 
 ### Status text
 
@@ -289,7 +298,7 @@ All entities appear by themselves through MQTT discovery.
 
 **All masters:** command flag and reset filter status.
 
-**Every zone** is a device of its own with program, status, current operation, time of day and quiet.
+**Every zone** is a device of its own with program, status, current operation, time of day and presence mode.
 
 The operating modes have the same names as in the integration ha-ambientika-ventilation: `smart`, `auto`, `heat_recovery`, `night`, `away`, `surveillance`, `timed_extraction`, `extraction`, `intake`, `master_slave_flow`, `slave_master_flow`, `off`.
 

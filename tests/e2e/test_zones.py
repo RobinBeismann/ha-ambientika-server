@@ -1,6 +1,7 @@
 """Own zones: simulated units, sensors and switches from a real Home Assistant."""
 
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -71,10 +72,11 @@ def test_whole_zone(zone_app, pair, ha):
     sensor(ha, "sensor.bath", 50, unit_of_measurement="%")
     sensor(ha, "sensor.office", 50)
     sensor(ha, "sensor.lux", 1000)
-    sensor(ha, "binary_sensor.bed", "off")
+    for name in ("light.ceiling", "light.floor", "binary_sensor.bed"):
+        sensor(ha, name, "off")
     unit = {"speeds": {"day": "medium", "twilight": "low", "dark": "off", "quiet": "low"}}
     zone = {
-        "id": "bath", "name": "Bad + Büro", "quiet_entities": "binary_sensor.bed", "boost": False,
+        "id": "bath", "name": "Bad + Büro", "quiet_entities": ["light.ceiling", "light.floor", "binary_sensor.bed"], "boost": False,
         "units": [unit | {"serial": BATH, "humidity_entities": "sensor.bath"}, unit | {"serial": OFFICE, "humidity_entities": "sensor.office"}],
     }
     settings = {"light_entity": "sensor.lux", "twilight_below": 50, "dark_below": 5, "half_cycle": 50}
@@ -99,8 +101,13 @@ def test_whole_zone(zone_app, pair, ha):
     wait_for(lambda: zone_app.unit(OFFICE)["state"]["airflow"] == "extraction", 10, "broadcast")
     wait_for(lambda: zone_app.state()["control"]["zones"][0]["state"]["reason"] == "humidity", 25)
 
+    # One light of several is enough; the mode stays while another one is still on.
+    sensor(ha, "light.floor", "on")
+    wait_for(lambda: bath.values[1] == office.values[1] == 0, 25, "presence")
     sensor(ha, "binary_sensor.bed", "on")
-    wait_for(lambda: bath.values[1] == office.values[1] == 0, 25, "quiet")
+    sensor(ha, "light.floor", "off")
+    time.sleep(12)
+    assert bath.values[1] == office.values[1] == 0
 
     # Nobody else may control the units now, and nothing was sent with a foreign mode or a beep.
     assert zone_app.post(BATH, "command", {"operating_mode": "smart"}).status_code == 400
@@ -109,7 +116,7 @@ def test_whole_zone(zone_app, pair, ha):
     assert len(bath.setups) == len(office.setups) == 1
 
     # Home Assistant shows and controls the zone.
-    wait_for(lambda: [s["state"] for s in ha.states().values() if s["state"].startswith("Entfeuchtet, Abluft: ") and s["state"].endswith("jetzt: Ruhe")][2:], 20, "status text of both units and the zone")
+    wait_for(lambda: [s["state"] for s in ha.states().values() if s["state"].startswith("Entfeuchtet, Abluft: ") and s["state"].endswith("jetzt: Anwesenheit")][2:], 20, "status text of both units and the zone")
     program = wait_for(lambda: next(e for e, s in ha.states().items() if e.startswith("select.") and "bad" in e and s["state"] == "auto"), 20)
     ha.call("select.select_option", program, option="off")
     wait_for(lambda: bath.mode == office.mode == OFF, 15, "switched off")
@@ -169,8 +176,10 @@ def test_wrong_zone_is_explained(zone_app):
 
 def test_entity_list_for_the_web_page(zone_app, ha):
     sensor(ha, "sensor.bath", 50, device_class="humidity", friendly_name="Bad Feuchte")
+    sensor(ha, "light.ceiling", "off", friendly_name="Deckenlicht")
     entities = requests.get(f"{zone_app.url}/api/entities", timeout=20).json()
     assert ["sensor.bath", "Bad Feuchte", "humidity"] in entities
+    assert ["light.ceiling", "Deckenlicht", ""] in entities
 
 
 def test_units_reverse_on_their_own_when_the_app_stops(tmp_path, broker):

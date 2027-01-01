@@ -5,7 +5,7 @@
 #>
 Set-StrictMode -Version 3.0
 
-$script:Version = '0.10.0'
+$script:Version = '0.11.0'
 # Settings that the official app offers in each mode; all other modes take none.
 $script:ModeSettings = @{
     smart             = @('light_sensor_level')
@@ -677,7 +677,7 @@ function Get-AmbDiscovery {
         , @('select', 'speed_day', 'Wunschstufe Tag', 'Wanted speed by day', 'managed', @{ options = @('off') + $script:Speeds; icon = 'mdi:weather-sunny'; entity_category = 'config'; command_topic = "$base/set/speed_day" })
         , @('select', 'speed_twilight', 'Wunschstufe Dämmerung', 'Wanted speed at twilight', 'managed', @{ options = @('off') + $script:Speeds; icon = 'mdi:weather-sunset'; entity_category = 'config'; command_topic = "$base/set/speed_twilight" })
         , @('select', 'speed_dark', 'Wunschstufe Nacht', 'Wanted speed at night', 'managed', @{ options = @('off') + $script:Speeds; icon = 'mdi:weather-night'; entity_category = 'config'; command_topic = "$base/set/speed_dark" })
-        , @('select', 'speed_quiet', 'Wunschstufe Ruhe', 'Wanted speed when quiet', 'managed', @{ options = @('off') + $script:Speeds; icon = 'mdi:sleep'; entity_category = 'config'; command_topic = "$base/set/speed_quiet" })
+        , @('select', 'speed_quiet', 'Wunschstufe Anwesenheit', 'Wanted speed in presence mode', 'managed', @{ options = @('off') + $script:Speeds; icon = 'mdi:account-check'; entity_category = 'config'; command_topic = "$base/set/speed_quiet" })
         , @('binary_sensor', 'power', 'Eingeschaltet', 'Power', $false, @{ device_class = 'power' })
         , @('binary_sensor', 'humidity_alarm', 'Feuchtealarm', 'Humidity alarm', $false, @{ device_class = 'problem' })
         , @('binary_sensor', 'filter_problem', 'Filter prüfen', 'Check filter', $false, @{ device_class = 'problem' })

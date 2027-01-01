@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11.0
+
+- The quiet mode is now called presence mode. Settings, entity IDs and the names in the API stay the same.
+- Lights, groups and device trackers can be chosen for the presence mode, too. It is active while at least one of the chosen entities is on, for example one of several lights.
+
 ## 0.10.0
 
 - Runs on 64-bit ARM (aarch64) as well, for example on a Raspberry Pi 4 or 5 or a Home Assistant Green.
