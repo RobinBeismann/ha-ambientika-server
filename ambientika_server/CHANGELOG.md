@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.12.0
+
+- Presence mode: two delays per zone in minutes. It can start only after an entity has been on for a while, and stay active for a while after the last one was switched off. Both are 0 at first, as before.
+
 ## 0.11.0
 
 - The quiet mode is now called presence mode. Settings, entity IDs and the names in the API stay the same.

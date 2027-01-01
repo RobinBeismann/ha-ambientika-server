@@ -54,7 +54,7 @@ $script:SettingDefaults = [ordered]@{
     reconnect_action = 'auto'; reconnect_after = 5; language = ''
 }
 $script:ZoneDefaults = [ordered]@{
-    id = ''; name = ''; program = 'auto'; quiet_entities = @(); light_entity = ''; twilight_below = 0; dark_below = -6; boost = $true; cooling = $true; air_limit = 1000; half_cycle = 0
+    id = ''; name = ''; program = 'auto'; quiet_entities = @(); quiet_on_delay = 0; quiet_off_delay = 0; light_entity = ''; twilight_below = 0; dark_below = -6; boost = $true; cooling = $true; air_limit = 1000; half_cycle = 0
 }
 $script:UnitDefaults = [ordered]@{ serial = ''; humidity_entities = @(); temperature_entity = ''; air_entity = ''; outdoor_temperature_entity = ''; outdoor_humidity_entity = ''; humidity_on = 65; humidity_off = 58 }
 $script:SpeedDefaults = [ordered]@{ day = 'medium'; twilight = 'low'; dark = 'low'; quiet = 'low' }
@@ -122,6 +122,7 @@ function ConvertTo-AmbZoneConfig {
         if ($zone.id -cnotmatch '^[a-z0-9]{1,16}$' -or -not $ids.Add($zone.id)) { throw "Invalid zone id '$($zone.id)'" }
         if ($zone.program -cnotin $script:Programs) { throw "Invalid program '$($zone.program)'" }
         $zone.quiet_entities = ConvertTo-AmbEntityList $zone.quiet_entities
+        foreach ($key in 'quiet_on_delay', 'quiet_off_delay') { $zone[$key] = ConvertTo-AmbNumber $zone[$key] 0 240 $key }
         $zone.light_entity = ConvertTo-AmbEntity $zone.light_entity
         $zone.boost = [bool]$zone.boost
         $zone.cooling = [bool]$zone.cooling
@@ -590,14 +591,20 @@ function Update-AmbZone {
     $settings = $config.settings
     $State.Outdoor = Get-AmbOutdoor $State
     foreach ($zone in $config.zones) {
-        if (-not $State.ZoneRun[$zone.id]) { $State.ZoneRun[$zone.id] = @{ Memory = @{}; Light = 'day'; LightNew = $null; LightSince = $Now; Quiet = $false; Reason = 'starting'; Extract = @(); Text = ''; Period = 'day'; Rooms = @(); Shown = '' } }
+        if (-not $State.ZoneRun[$zone.id]) { $State.ZoneRun[$zone.id] = @{ Memory = @{}; Light = 'day'; LightNew = $null; LightSince = $Now; Quiet = $false; Present = $null; PresentSince = $Now; Reason = 'starting'; Extract = @(); Text = ''; Period = 'day'; Rooms = @(); Shown = '' } }
         $run = $State.ZoneRun[$zone.id]
         $light = Get-AmbLight $State $zone
         # A cloud or a lamp must not change the speed for a few seconds.
         if ($light -ne $run.LightNew) { $first = $null -eq $run.LightNew; $run.LightNew = $light; $run.LightSince = $Now; if ($first -and $light) { $run.Light = $light } }
         elseif ($light -and $light -ne $run.Light -and ($Now - $run.LightSince).TotalSeconds -ge 60) { $run.Light = $light }
         # One sensor is enough, whatever the others say.
-        $run.Quiet = [bool]@($zone.quiet_entities | Where-Object { "$(Get-AmbValue $State $_)" -in 'on', 'true', 'home', 'occupied', 'detected', '1' }).Count
+        $present = [bool]@($zone.quiet_entities | Where-Object { "$(Get-AmbValue $State $_)" -in 'on', 'true', 'home', 'occupied', 'detected', '1' }).Count
+        # Both delays count from the last change; the first value after a start counts at once.
+        if ($null -eq $State.Values) { $present = $null }
+        elseif ($present -ne $run.Present) { if ($null -eq $run.Present) { $run.Quiet = $present }; $run.Present = $present; $run.PresentSince = $Now }
+        $delay = if ($present) { $zone.quiet_on_delay } else { $zone.quiet_off_delay }
+        if (-not $zone.quiet_entities.Count) { $run.Quiet = $false }
+        elseif ($null -ne $present -and ($Now - $run.PresentSince).TotalMinutes -ge $delay) { $run.Quiet = $present }
         $run.Period = if ($run.Quiet) { 'quiet' } else { $run.Light }
         $run.Rooms = @(foreach ($unit in $zone.units) { Get-AmbRoom $State $unit })
         $decision = Get-AmbZoneDecision -Zone $zone -Settings $settings -Rooms $run.Rooms -Memory $run.Memory -Now $Now

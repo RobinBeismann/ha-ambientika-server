@@ -308,6 +308,33 @@ Describe 'Control of the units' {
         $s.ZoneRun['z1'].Period | Should -Be $(if ($Active) { 'quiet' } else { 'day' })
         (Get-AmbZonePayload $s $s.ZoneConfig.zones[0]).quiet | Should -Be $(if ($Active) { 'ON' } else { 'OFF' })
     }
+    It 'waits before presence starts and ends' {
+        Set-AmbZoneConfig $s (Config @{ quiet_entities = @('light.a', 'light.b'); quiet_on_delay = 2; quiet_off_delay = 10 })
+        $shown = foreach ($step in @(0, 'off', 'off'), @(1, 'on', 'off'), @(2, 'off', 'off'), @(3, 'on', 'off'), @(4.9, 'on', 'on'), @(5, 'off', 'on'),
+            @(20, 'off', 'off'), @(29, 'off', 'off'), @(29.5, 'on', 'off'), @(29.7, 'off', 'off'), @(39, 'off', 'off'), @(39.8, 'off', 'off')) {
+            $s.Values.Data['light.a'] = $step[1]; $s.Values.Data['light.b'] = $step[2]
+            Update-AmbZone $s $t.AddMinutes($step[0])
+            [int]$s.ZoneRun['z1'].Quiet
+        }
+        $shown -join '' | Should -Be '000001111110'
+        # Without entities the mode ends at once.
+        $s.Values.Data['light.a'] = 'on'; Update-AmbZone $s $t.AddMinutes(50); Update-AmbZone $s $t.AddMinutes(53)
+        $s.ZoneRun['z1'].Quiet | Should -BeTrue
+        Set-AmbZoneConfig $s (Config @{ quiet_off_delay = 10 })
+        Update-AmbZone $s $t.AddMinutes(53.1)
+        $s.ZoneRun['z1'].Quiet | Should -BeFalse
+    }
+    It 'takes the first presence after a start at once' {
+        Set-AmbZoneConfig $s (Config @{ quiet_entities = 'light.a'; quiet_on_delay = 30 })
+        # Nothing was read from Home Assistant yet.
+        $values, $s.Values = $s.Values, $null
+        Update-AmbZone $s $t
+        $s.ZoneRun['z1'].Quiet | Should -BeFalse
+        $s.Values = $values; $s.Values.Data['light.a'] = 'on'
+        Update-AmbZone $s $t.AddSeconds(5)
+        $s.ZoneRun['z1'].Quiet | Should -BeTrue
+    }
+    It 'refuses a delay of <_> minutes' -ForEach -1, 241, 'x' { { Set-AmbZoneConfig $s (Config @{ quiet_off_delay = $_ }) } | Should -Throw }
     It 'runs at the speed for presence when somebody is in bed' {
         $s.Values.Data['binary_sensor.bed'] = 'on'
         Update-AmbZone $s $t

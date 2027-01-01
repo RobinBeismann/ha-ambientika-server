@@ -1,5 +1,5 @@
 name: Ambientika Server
-version: "0.11.0"
+version: "0.12.0"
 slug: ambientika_server
 description: Local control server for Südwind Ambientika Smart ventilation units
 url: https://github.com/RobinBeismann/ha-ambientika-server

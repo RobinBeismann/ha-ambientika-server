@@ -179,6 +179,10 @@ In the **settings of the zone** you choose any number of entities. The mode is a
 
 - Suitable are lights, groups, presence, motion and bed sensors, switches, input booleans, schedules, persons and device trackers. The states `on`, `home`, `occupied`, `detected`, `true` and `1` count as on.
 - Example: with the ceiling light, the floor lamp and the reading lamp of the living room, the zone is in presence mode as soon as one of the three is switched on.
+- Two delays in minutes, from 0 to 240, both 0 at first:
+  - **Start after:** an entity must be on for this time before the mode starts. A light that is switched on briefly then changes nothing.
+  - **Stay active for:** the mode continues for this time after the last entity was switched off. If one comes on again in the meantime, the time starts anew. This suits motion sensors and short absences.
+- After a start of the app the first value counts at once, without a delay.
 - An entity that is not available counts as off. Without any entity the mode is never used.
 - In the API and in the entity IDs of older installations the mode is still called `quiet`.
 
