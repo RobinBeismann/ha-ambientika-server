@@ -1,5 +1,5 @@
 # Python, the app files, and dnsmasq for the optional DNS server.
-FROM python:3.14-alpine
+FROM python:3.15-alpine
 LABEL io.hass.type="app" io.hass.arch="aarch64|amd64" io.hass.version="1.0.0"
 RUN apk add --no-cache dnsmasq tzdata
 COPY requirements.txt /
