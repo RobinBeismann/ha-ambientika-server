@@ -58,8 +58,8 @@ def test_frame_split_over_several_packets(app, fan):
     wait_for(lambda: app.unit(fan.serial)["state"]["temperature"] == 25)
 
 
-def test_connection_survives_silence_longer_than_podes_default(app, fan):
-    """Units talk every 30 s, which is exactly Pode's default request timeout."""
+def test_connection_survives_silence(app, fan):
+    """Units talk only about every 30 s."""
     time.sleep(36)
     assert app.unit(fan.serial)["online"]
     app.post(fan.serial, "command", {"operating_mode": "night"})

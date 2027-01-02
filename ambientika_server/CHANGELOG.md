@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.0
+
+- The app is now written in Python instead of PowerShell (Pode). It works as before: zones, settings, names and entities are taken over, nothing has to be set up again.
+- The image is much smaller, and 64-bit ARM needs no second base image any more.
+- Changed settings take effect faster, because sensors are read again within a second.
+
 ## 0.14.0
 
 - New option **Ventilate ahead** in the general settings, off at first. It uses the hourly forecast of a weather service in Home Assistant:

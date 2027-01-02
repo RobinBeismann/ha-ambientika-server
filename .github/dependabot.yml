@@ -1,0 +1,12 @@
+# Updates of the packages arrive as pull requests, so all tests run before they reach anybody.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /ambientika_server
+    schedule: { interval: weekly }
+  - package-ecosystem: docker
+    directory: /ambientika_server
+    schedule: { interval: weekly }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }

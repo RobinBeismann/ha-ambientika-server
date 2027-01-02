@@ -1,18 +1,14 @@
 name: Tests
 on:
   push:
-    branches: [main]
+    branches: [main, python]
   pull_request:
   workflow_dispatch:
-  workflow_call:
-    inputs:
-      pode_image:
-        type: string
-        default: badgerati/pode:latest
+  # Also without a change: new versions of Python, Home Assistant and the packages must not break anything.
+  schedule:
+    - cron: "23 4 * * 1"
 permissions:
   contents: read
-env:
-  PODE_IMAGE: ${{ inputs.pode_image || 'badgerati/pode:latest' }}
 jobs:
   unit:
     name: Unit tests (${{ matrix.arch }})
@@ -27,11 +23,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Build the app image
-        run: docker build --build-arg PODE_IMAGE="$PODE_IMAGE" -t ambientika-server ambientika_server
-      - name: Show versions
-        run: docker run --rm ambientika-server pwsh -NoProfile -c '"PowerShell $($PSVersionTable.PSVersion) on $([Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture)"; Get-Module -ListAvailable Pode | Format-Table Name, Version'
-      - name: Pester
-        run: docker run --rm -v "$PWD:/repo" -w /repo ambientika-server pwsh -NoProfile -File tests/Invoke-UnitTests.ps1
+        run: docker build -t ambientika-server ambientika_server
+      - name: Show size and versions
+        run: docker image ls ambientika-server && docker run --rm ambientika-server sh -c 'python -VV; uname -m; pip list; dnsmasq --version | head -1; cat /etc/alpine-release'
+      - name: Ruff and pytest inside the app image
+        run: >
+          docker run --rm -v "$PWD:/repo" -w /repo ambientika-server
+          sh -c 'pip install -q --root-user-action ignore -r tests/unit/requirements.txt && ruff check --no-cache . && python -m pytest -q -p no:cacheprovider tests/unit'
   e2e:
     name: Simulated units and real Home Assistant (${{ matrix.arch }})
     strategy: *architectures
@@ -57,7 +55,7 @@ jobs:
           pip install -q -r tests/e2e/requirements.txt
           python -c "import homeassistant.const as c; print('Home Assistant', c.__version__)"
       - name: Build the app image
-        run: docker build --build-arg PODE_IMAGE="$PODE_IMAGE" -t ambientika-server ambientika_server
+        run: docker build -t ambientika-server ambientika_server
       - name: End-to-end tests
         run: python -m pytest tests/e2e -v --timeout 300 --basetemp "$RUNNER_TEMP/e2e"
         env:

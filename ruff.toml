@@ -1,0 +1,7 @@
+line-length = 150
+target-version = "py314"
+[lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+ignore = ["RUF001", "RUF002", "RUF003"]  # German texts and typographic characters
+[lint.per-file-ignores]
+"tests/**" = ["E501", "E731", "E402"]
