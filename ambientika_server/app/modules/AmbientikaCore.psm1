@@ -5,7 +5,7 @@
 #>
 Set-StrictMode -Version 3.0
 
-$script:Version = '0.13.0'
+$script:Version = '0.14.0'
 # Settings that the official app offers in each mode; all other modes take none.
 $script:ModeSettings = @{
     smart             = @('light_sensor_level')
@@ -53,6 +53,9 @@ function New-AmbState {
             ZoneRun     = [hashtable]::Synchronized(@{})
             Values      = $null
             ValuesNext  = [DateTime]::MinValue
+            Forecast    = $null
+            ForecastNext = [DateTime]::MinValue
+            Outlook     = $null
             ValuesError = ''
             Lost        = [hashtable]::Synchronized(@{})
             Warned      = [System.Collections.Concurrent.ConcurrentDictionary[string, bool]]::new()

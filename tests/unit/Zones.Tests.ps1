@@ -19,10 +19,15 @@ BeforeAll {
     function Outside($Temperature = $null, $Humidity = $null) {
         @{ temperature = $Temperature; humidity = $Humidity; absolute = if ($null -ne $Humidity) { Get-AmbAbsoluteHumidity $Temperature $Humidity } else { $null } }
     }
-    function Decide([object[]]$Rooms, [hashtable]$Outdoor = (Outside), [hashtable]$Memory = @{}, [int]$Minute = 0, [hashtable]$Zone = @{}) {
+    function Decide([object[]]$Rooms, [hashtable]$Outdoor = (Outside), [hashtable]$Memory = @{}, [int]$Minute = 0, [hashtable]$Zone = @{}, [hashtable]$Outlook) {
         $c = ConvertTo-AmbZoneConfig (Config $Zone)
         foreach ($room in $Rooms) { if (-not $room.ContainsKey('outdoor')) { $room.outdoor = $Outdoor } }
-        Get-AmbZoneDecision -Zone $c.zones[0] -Settings $c.settings -Rooms $Rooms -Memory $Memory -Now $start.AddMinutes($Minute)
+        Get-AmbZoneDecision -Zone $c.zones[0] -Settings $c.settings -Rooms $Rooms -Memory $Memory -Now $start.AddMinutes($Minute) -Outlook $Outlook
+    }
+    # The next 24 hours: some hours with this temperature and humidity, the others cool and dry.
+    function Ahead([int]$Hours = 10, $Temperature = 24, $Humidity = 85) {
+        $high = Get-AmbAbsoluteHumidity $Temperature $Humidity; $low = Get-AmbAbsoluteHumidity 15 60
+        @{ temperature = $Temperature; absolute = [double[]]@(1..24 | ForEach-Object { if ($_ -le $Hours) { $high } else { $low } }) }
     }
     function NewState([hashtable]$Zone = @{}, [hashtable]$Values = @{}) {
         $dir = Join-Path $TestDrive ([guid]::NewGuid()); $null = New-Item -ItemType Directory $dir
@@ -156,6 +161,62 @@ Describe 'Decision' {
     It 'follows the program <_>' -ForEach 'off', 'manual', 'pendulum' {
         (Decide @((Room $bath 90), (Room $office)) -Zone @{ program = $_ }).pattern | Should -Be $_
     }
+}
+
+Describe 'Ventilating ahead' {
+    It 'dries a nearly humid room before humid weather, at the wanted speed' {
+        $d = Decide @((Room $bath 61 22), (Room $office 50 22)) (Outside 15 60) -Outlook (Ahead)
+        $d.pattern, $d.reason, $d.speed, $d.extract | Should -Be 'flow', 'predrying', 'wish', $bath
+    }
+    It 'does nothing early <Name>' -ForEach @(
+        @{ Name = 'without a forecast'; Humidity = 61; Out = 60; Next = { $null } }
+        @{ Name = 'when the humid weather is short'; Humidity = 61; Out = 60; Next = { Ahead 3 } }
+        @{ Name = 'when it stays dry'; Humidity = 61; Out = 60; Next = { Ahead 0 } }
+        @{ Name = 'when the room is dry enough'; Humidity = 56; Out = 60; Next = { Ahead } }
+        @{ Name = 'when the outdoor air is hardly drier'; Humidity = 61; Out = 90; Next = { Ahead } }
+        @{ Name = 'without a humidity'; Humidity = $null; Out = 60; Next = { Ahead } }
+    ) { (Decide @((Room $bath $Humidity 22), (Room $office 50 22)) (Outside 15 $Out) -Outlook (& $Next)).reason | Should -Be 'pendulum' }
+    It 'ends early drying 6 % below the lower limit' {
+        $m = @{}
+        $shown = foreach ($step in @(0, 61), @(20, 55), @(40, 52.5), @(60, 51), @(80, 55)) { (Decide @((Room $bath $step[1] 22), (Room $office 45 22)) (Outside 15 60) $m $step[0] -Outlook (Ahead)).reason }
+        $shown | Should -Be 'predrying', 'predrying', 'predrying', 'pendulum', 'pendulum'
+    }
+    It 'never holds back what a room needs now' {
+        (Decide @((Room $bath 70 22), (Room $office 61 22)) (Outside 15 60) -Outlook (Ahead)).reason | Should -Be 'humidity'
+        (Decide @((Room $bath 70 22), (Room $office 50 22)) (Outside 15 60) -Outlook (Ahead 0)).reason | Should -Be 'humidity'
+        (Decide @((Room $bath 61 22 1500), (Room $office 50 22)) (Outside 15 60) -Outlook (Ahead)).reason | Should -Be 'air_quality'
+    }
+    It 'changes nothing in winter' { (Decide @((Room $bath 62 21), (Room $office 50 21)) (Outside 2 97) -Outlook (Ahead 24 4 98)).reason | Should -Be 'pendulum' }
+    It 'protects cold rooms while drying early' { (Decide @((Room $bath 61 22), (Room $office 50 15)) (Outside 12 60) -Outlook (Ahead)).reason | Should -Be 'cold' }
+    It 'cools in the night before a hot day' {
+        $rooms = { @((Room $bath 50 22), (Room $office 50 23)) }
+        $d = Decide (& $rooms) (Outside 16 60) -Outlook (Ahead 8 31 40)
+        $d.reason, $d.extract | Should -Be 'precooling', $bath
+        (Decide (& $rooms) (Outside 16 60)).reason | Should -Be 'pendulum'
+        (Decide (& $rooms) (Outside 16 60) -Outlook (Ahead 8 22 40)).reason | Should -Be 'pendulum'
+        (Decide (& $rooms) (Outside 9 60) -Outlook (Ahead 8 31 40)).reason | Should -Be 'pendulum'
+        (Decide (& $rooms) (Outside 16 60) -Zone @{ cooling = $false } -Outlook (Ahead 8 31 40)).reason | Should -Be 'pendulum'
+        (Decide @((Room $bath 35 22), (Room $office 40 23)) (Outside 19 95) -Outlook (Ahead 8 31 30)).reason | Should -Be 'pendulum'
+    }
+    It 'ends early cooling 2 °C below the summer temperature' {
+        $m = @{}
+        $shown = foreach ($step in @(0, 22), @(60, 21.2), @(120, 20.9), @(180, 21.5)) { (Decide @((Room $bath 50 $step[1]), (Room $office 50 $step[1])) (Outside 15 60) $m $step[0] -Outlook (Ahead 8 31 40)).reason }
+        $shown | Should -Be 'precooling', 'precooling', 'pendulum', 'pendulum'
+    }
+    It 'keeps the real summer rules first' { (Decide @((Room $bath 50 25), (Room $office 50 25)) (Outside 31 40) -Outlook (Ahead 8 33 40)).reason | Should -Be 'heat_protection' }
+    It 'looks at the next 24 hours only and forgets an old forecast' {
+        $s = NewState
+        Set-AmbZoneConfig $s (Config @{} @{ forecast = $true })
+        $now = [DateTime]::UtcNow
+        $hours = @(0..47 | ForEach-Object { @{ time = $now.AddHours($_); temperature = [double]$_; absolute = 10.0 } })
+        $s.Forecast = @{ Entity = 'weather.home'; Hours = $hours; Time = $now; Error = '' }
+        (Get-AmbOutlook $s $now).temperature | Should -Be 24
+        (Get-AmbOutlook $s $now).absolute.Count | Should -Be 25
+        Get-AmbOutlook $s $now.AddHours(7) | Should -BeNullOrEmpty
+        $s.Forecast.Hours = $hours[0..5]; Get-AmbOutlook $s $now | Should -BeNullOrEmpty
+        $s.Forecast.Hours = $hours; Set-AmbZoneConfig $s (Config); Get-AmbOutlook $s $now | Should -BeNullOrEmpty
+    }
+    It 'refuses <_> as weather service' -ForEach 'sensor.rain', "weather.x') }}" { { Set-AmbZoneConfig (NewState) (Config @{} @{ weather_entity = $_ }) } | Should -Throw }
 }
 
 Describe 'Rhythm and speed' {

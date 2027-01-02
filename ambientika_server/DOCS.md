@@ -113,6 +113,8 @@ The first line that applies is used:
 | CO₂ is above the limit | The units reverse, one speed higher |
 | The rooms are at least 1 °C above the summer temperature, and it is at least 2 °C cooler outside, but not below 12 °C | Cool air flows into the warmest rooms and leaves through the others |
 | A room is too humid, but the outdoor air holds no less water | The units reverse at low speed, because more air would only bring in more water |
+| A room is nearly too humid, and the forecast says that drying will not be possible for hours ([Ventilate ahead](#ventilate-ahead)) | The room is dried early, at the wanted speed |
+| A hot day is coming, and the night air is cool ([Ventilate ahead](#ventilate-ahead)) | Cooling starts up to 2 °C earlier |
 | A room is below 35 % humidity | The units reverse at low speed |
 | Otherwise | The units reverse in opposite directions |
 
@@ -157,6 +159,20 @@ Outdoor temperature and humidity are needed for drying with the right air, summe
 An own sensor for a unit is useful if, for example, one side of the house is in the sun. Without any source the app dries whenever a room is humid, and summer mode and cooling are not available.
 
 The units have no outdoor sensor. Even after a long intake, their only sensor shows a mix with the air of the room. We measured 13 °C with 9 °C outside and 19 °C in the room.
+
+### Ventilate ahead
+
+With **Use the weather forecast** in the general settings, Automatic also looks at the next 24 hours. The option is off at first. It needs a weather service in Home Assistant with hourly values for temperature and humidity, for example Met.no. Without a choice the first one is used. The app reads the forecast every 30 minutes and shows its highest values below the option.
+
+| | Starts when | Ends when |
+|---|---|---|
+| **Drying early** | A room is at most 6 % below its limit for drying (59 % by default), the outdoor air holds at least 1.5 g/m³ less water than the room, and for at least 6 of the next 24 hours it will be too humid outside for drying | The room is 6 % below the lower limit (52 % by default), or the difference falls below 0.5 g/m³ |
+| **Cooling early** | The forecast reaches 2 °C above the summer temperature (25 °C by default), the rooms are at most 1 °C below the summer temperature, and it is at least 2 °C cooler outside, but not below 12 °C. The outdoor air must not be clearly more humid than the rooms. Cooling must be allowed in the zone | The rooms are 2 °C below the summer temperature, or it is no longer cool enough outside |
+
+- **The forecast only adds something.** It never delays drying, and bad air comes first as well.
+- Both run at the wanted speed, never faster.
+- Do not expect much: the units move little air, and walls and furniture give moisture and heat back. In winter the outdoor air is nearly always dry enough, so nothing changes then.
+- Without a forecast, or when it is older than 6 hours, the zones work as they do without the option.
 
 ### Wanted fan speed
 
@@ -230,7 +246,7 @@ Open it with **Open web UI** or from the sidebar. It has two tabs.
 - **New zone**, if there are units without a zone.
 - **Units without a zone** with their manual controls.
 
-**General settings** apply to all zones: outdoor air, time of day, ventilation (reversing interval, summer and minimum temperature), connection (reconnecting) and language. The **log** is below them, newest messages first.
+**General settings** apply to all zones: outdoor air, time of day, ventilation (reversing interval, summer and minimum temperature), [ventilating ahead](#ventilate-ahead), connection (reconnecting) and language. The **log** is below them, newest messages first.
 
 The **language** (English or German) is in the general settings. It applies at once to the page, the names in Home Assistant and the status text; the entity IDs stay the same. Until you choose one there, the option `language` of the app is used.
 

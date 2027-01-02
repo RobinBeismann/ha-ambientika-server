@@ -75,6 +75,8 @@ Start-PodeServer -Threads 4 -RootPath $PSScriptRoot -DisableTermination -Disable
     # Sensors from Home Assistant, also separate from the worker. (A timer named "values" would hide all others in Pode.)
     Add-PodeTimer -Name 'sensors' -Interval 10 -OnStart -ScriptBlock { Update-AmbValue (Get-PodeState -Name 'amb') }
 
+    Add-PodeTimer -Name 'forecast' -Interval 10 -ScriptBlock { Update-AmbForecast (Get-PodeState -Name 'amb') }
+
     # Units that did not come back after an outage.
     Add-PodeTimer -Name 'lost' -Interval 15 -ScriptBlock {
         $state = Get-PodeState -Name 'amb'

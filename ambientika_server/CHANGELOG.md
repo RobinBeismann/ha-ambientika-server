@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.14.0
+
+- New option **Ventilate ahead** in the general settings, off at first. It uses the hourly forecast of a weather service in Home Assistant:
+  - Before humid weather, nearly humid rooms are dried while the outdoor air is still dry.
+  - Before a hot day, cooling with outdoor air starts up to 2 °C earlier.
+- The current operation has two new values: `predrying` and `precooling`.
+- A new unit whose house number is not known yet is set up within seconds after its first broadcast, not after 5 minutes.
+
 ## 0.13.0
 
 - The web page has two tabs: **Zones** and **General settings**, which are sorted by topic. The log is in the second one.

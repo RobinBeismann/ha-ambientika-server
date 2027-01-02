@@ -10,7 +10,7 @@ $script:Speeds = @('low', 'medium', 'high')
 $script:Periods = @('day', 'twilight', 'dark', 'quiet')
 $script:Programs = @('auto', 'pendulum', 'off', 'manual')
 $script:Reasons = @('starting', 'manual', 'off', 'pendulum', 'humidity', 'humidity_hot', 'humidity_pause', 'humid_outside', 'air_quality',
-    'heat_protection', 'cooling', 'dry', 'cold')
+    'heat_protection', 'cooling', 'dry', 'cold', 'predrying', 'precooling')
 $script:Texts = @{
     de = @{
         starting = 'Startet'
@@ -26,6 +26,8 @@ $script:Texts = @{
         cooling = 'Kühlt mit Außenluft'
         dry = 'Lüftet schwach, weil die Luft trocken ist'
         cold = 'Pendelt, weil ein Raum zu kalt für direkte Außenluft ist'
+        predrying = 'Trocknet vor, weil es draußen feuchter wird, Abluft: {0}'
+        precooling = 'Kühlt vor, weil es heiß wird'
         wish_off = 'Aus, wie für diese Zeit gewünscht'
         now = 'jetzt: {0}'; period_day = 'Tag'; period_twilight = 'Dämmerung'; period_dark = 'Nacht'; period_quiet = 'Anwesenheit'
     }
@@ -43,6 +45,8 @@ $script:Texts = @{
         cooling = 'Cooling with outdoor air'
         dry = 'Low speed, because the air is dry'
         cold = 'Reversing, because a room is too cold for direct outdoor air'
+        predrying = 'Drying early, because the outdoor air gets more humid, extraction: {0}'
+        precooling = 'Cooling early, because it gets hot'
         wish_off = 'Off, as wanted for this time'
         now = 'now: {0}'; period_day = 'Day'; period_twilight = 'Twilight'; period_dark = 'Night'; period_quiet = 'Presence'
     }
@@ -52,6 +56,7 @@ $script:SettingDefaults = [ordered]@{
     outdoor_temperature_entity = ''; outdoor_humidity_entity = ''
     half_cycle = 70; summer_temperature = 23; min_temperature = 16; house_id = 0
     reconnect_action = 'auto'; reconnect_after = 5; language = ''
+    forecast = $false; weather_entity = ''
 }
 $script:ZoneDefaults = [ordered]@{
     id = ''; name = ''; program = 'auto'; quiet_entities = @(); quiet_on_delay = 0; quiet_off_delay = 0; light_entity = ''; twilight_below = 0; dark_below = -6; boost = $true; cooling = $true; air_limit = 1000; half_cycle = 0
@@ -104,6 +109,9 @@ function ConvertTo-AmbZoneConfig {
     $settings.summer_temperature = ConvertTo-AmbNumber $settings.summer_temperature 15 35 'summer_temperature'
     $settings.min_temperature = ConvertTo-AmbNumber $settings.min_temperature 0 25 'min_temperature'
     $settings.reconnect_after = ConvertTo-AmbNumber $settings.reconnect_after 2 60 'reconnect_after'
+    $settings.forecast = [bool]$settings.forecast
+    $settings.weather_entity = ([string]$settings.weather_entity).Trim().ToLowerInvariant()
+    if ($settings.weather_entity -notmatch '^(|weather\.[a-z0-9_]+)$') { throw 'The weather service is an entity like weather.home' }
     $settings.language = [string]$settings.language
     if ($settings.language -cnotin '', 'de', 'en') { throw 'The language is de or en' }
     $settings.reconnect_action = ([string]$settings.reconnect_action).Trim().ToLowerInvariant()
@@ -195,6 +203,7 @@ function Set-AmbZoneConfig {
     }
     finally { [System.Threading.Monitor]::Exit($State.SyncRoot) }
     $State.ValuesNext = [DateTime]::MinValue
+    $State.ForecastNext = [DateTime]::MinValue
     foreach ($zone in $old.zones) {
         if ($zone.id -in @($new.zones | ForEach-Object { $_.id })) { continue }
         foreach ($topic in (Get-AmbZoneDiscovery $State $zone).Keys) { Publish-Amb $State $topic '' -Absolute }
@@ -264,7 +273,7 @@ function Update-AmbValue {
     $units = foreach ($name in $names) { if ($name -notmatch '#') { "'$name': state_attr('$name', 'unit_of_measurement')" } }
     $parts = @($parts) + "'units': {$($units -join ', ')}"
     # The first weather service of Home Assistant, for everybody who has not chosen an outdoor sensor.
-    $parts = @($parts) + @(foreach ($name in 'temperature', 'humidity') { "'weather#$name': states.weather | map(attribute='attributes.$name') | select('number') | first | default(none)" })
+    $parts = @($parts) + @(foreach ($name in 'temperature', 'humidity') { "'weather#$name': states.weather | sort(attribute='entity_id') | map(attribute='attributes.$name') | select('number') | first | default(none)" })
     try {
         $answer = Invoke-RestMethod "$($c.supervisor_url)/core/api/template" -Method Post -ContentType 'application/json' -TimeoutSec 8 `
             -Headers @{ Authorization = "Bearer $($c.supervisor_token)" } -Body (@{ template = "{{ {$($parts -join ', ')} | to_json }}" } | ConvertTo-Json)
@@ -275,6 +284,52 @@ function Update-AmbValue {
     catch {
         $text = $_.Exception.GetBaseException().Message
         if ($text -ne $State.ValuesError) { Write-AmbLog $State "Sensors from Home Assistant not available: $text" warning; $State.ValuesError = $text }
+    }
+}
+
+function Update-AmbForecast {
+    <# Hourly forecast of a weather service of Home Assistant, every 30 minutes. #>
+    param([Parameter(Mandatory)][hashtable]$State)
+    $c = $State.Config
+    $settings = $State.ZoneConfig.settings
+    if (-not $settings.forecast) { $State.Forecast = $null; return }
+    if (-not $c.supervisor_token -or [DateTime]::UtcNow -lt $State.ForecastNext) { return }
+    $State.ForecastNext = [DateTime]::UtcNow.AddMinutes(5)
+    $request = @{ Method = 'Post'; ContentType = 'application/json'; TimeoutSec = 20; Headers = @{ Authorization = "Bearer $($c.supervisor_token)" } }
+    $entity = $settings.weather_entity
+    try {
+        if (-not $entity) {
+            $entity = ([string](Invoke-RestMethod "$($c.supervisor_url)/core/api/template" @request -Body (@{ template = "{{ states.weather | map(attribute='entity_id') | sort | first | default('') }}" } | ConvertTo-Json))).Trim()
+            if (-not $entity) { throw 'there is no weather service' }
+        }
+        $answer = Invoke-RestMethod "$($c.supervisor_url)/core/api/services/weather/get_forecasts?return_response" @request -Body (@{ entity_id = $entity; type = 'hourly' } | ConvertTo-Json)
+        $hours = [object[]]@(foreach ($hour in $answer.service_response.$entity.forecast) {
+                if ($null -eq $hour.temperature -or $null -eq $hour.humidity -or $hour.humidity -le 0) { continue }
+                @{ time = ([DateTime]$hour.datetime).ToUniversalTime(); temperature = [double]$hour.temperature; absolute = Get-AmbAbsoluteHumidity $hour.temperature $hour.humidity }
+            })
+        if ($hours.Count -lt 12) { throw "$entity has no hourly forecast with temperature and humidity" }
+        $State.Forecast = @{ Entity = $entity; Hours = $hours; Time = [DateTime]::UtcNow; Error = '' }
+        $State.ForecastNext = [DateTime]::UtcNow.AddMinutes(30)
+    }
+    catch {
+        $text = $_.Exception.GetBaseException().Message
+        if ($entity -and $text -notlike "*$entity*") { $text = "${entity}: $text" }
+        $before = $State.Forecast
+        if (-not $before -or $before.Error -ne $text) { Write-AmbLog $State "Weather forecast not available: $text" warning }
+        $State.Forecast = @{ Entity = $entity; Hours = $(if ($before) { $before.Hours } else { [object[]]@() }); Time = $(if ($before) { $before.Time } else { [DateTime]::MinValue }); Error = $text }
+    }
+}
+
+function Get-AmbOutlook {
+    <# The next 24 hours. Nothing without a forecast, or when it is older than 6 hours. #>
+    param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][DateTime]$Now)
+    $forecast = $State.Forecast
+    if (-not $State.ZoneConfig.settings.forecast -or -not $forecast -or ($Now - $forecast.Time).TotalHours -gt 6) { return }
+    $hours = @($forecast.Hours | Where-Object { $_.time -gt $Now.AddHours(-1) -and $_.time -le $Now.AddHours(24) })
+    if ($hours.Count -lt 12) { return }
+    return @{
+        temperature = ($hours | ForEach-Object { $_.temperature } | Measure-Object -Maximum).Maximum
+        absolute    = [double[]]@($hours | ForEach-Object { $_.absolute })
     }
 }
 
@@ -400,9 +455,9 @@ function Get-AmbZoneDecision {
     param(
         [Parameter(Mandatory)][hashtable]$Zone, [Parameter(Mandatory)][hashtable]$Settings,
         [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Rooms,
-        [Parameter(Mandatory)][hashtable]$Memory, [Parameter(Mandatory)][DateTime]$Now
+        [Parameter(Mandatory)][hashtable]$Memory, [Parameter(Mandatory)][DateTime]$Now, [AllowNull()][hashtable]$Outlook
     )
-    foreach ($key in 'humid', 'air', 'flags', 'useful') { if (-not $Memory.ContainsKey($key)) { $Memory[$key] = @{} } }
+    foreach ($key in 'humid', 'air', 'flags', 'useful', 'gain', 'early') { if (-not $Memory.ContainsKey($key)) { $Memory[$key] = @{} } }
     foreach ($key in 'extract', 'since', 'humid_since', 'pause_until') { if (-not $Memory.ContainsKey($key)) { $Memory[$key] = $null } }
     $flags = $Memory.flags
     $answer = { param($pattern, $reason, $speed = 'wish') $Memory.extract = $null; @{ pattern = $pattern; reason = $reason; extract = @(); speed = $speed } }
@@ -417,10 +472,22 @@ function Get-AmbZoneDecision {
             if (& $toggle $Memory.humid $room.serial ($room.humidity -ge $room.humidity_on) ($room.humidity -lt $room.humidity_off)) { $room }
         })
     # Fresh air comes in through the other rooms; a unit alone reverses and takes in its own.
+    foreach ($room in $Rooms) {
+        $incoming = @($Rooms | Where-Object { ($Rooms.Count -eq 1 -or $_.serial -ne $room.serial) -and $null -ne $_.outdoor.absolute } | ForEach-Object { $_.outdoor.absolute } | Measure-Object -Average)
+        $Memory.gain[$room.serial] = if ($null -eq $room.absolute -or -not $incoming.Count -or $null -eq $incoming[0].Average -or -not $incoming[0].Count) { $null } else { $room.absolute - $incoming[0].Average }
+    }
     $humid = @(foreach ($room in $wet) {
-            $incoming = @($Rooms | Where-Object { ($Rooms.Count -eq 1 -or $_.serial -ne $room.serial) -and $null -ne $_.outdoor.absolute } | ForEach-Object { $_.outdoor.absolute } | Measure-Object -Average)
-            $gain = if ($null -eq $room.absolute -or -not $incoming.Count -or $null -eq $incoming[0].Average -or -not $incoming[0].Count) { 99 } else { $room.absolute - $incoming[0].Average }
+            $gain = if ($null -eq $Memory.gain[$room.serial]) { 99 } else { $Memory.gain[$room.serial] }
             if (& $toggle $Memory.useful $room.serial ($gain -ge 0.8) ($gain -lt 0.2)) { $room }
+        })
+    # Rooms that are nearly humid, while the outdoor air is dry now but will be too humid for hours of the next day.
+    # The forecast only adds something. It never delays what a room needs now.
+    $early = @(foreach ($room in $Rooms) {
+            $gain = $Memory.gain[$room.serial]
+            $possible = $Outlook -and $null -ne $gain -and $null -ne $room.humidity
+            $muggy = if ($possible) { @($Outlook.absolute | Where-Object { $_ -gt $room.absolute - 0.8 }).Count } else { 0 }
+            if (& $toggle $Memory.early $room.serial ($possible -and $room.humidity -ge $room.humidity_on - 6 -and $gain -ge 1.5 -and $muggy -ge 6) `
+                (-not $possible -or $room.humidity -lt $room.humidity_off - 6 -or $gain -lt 0.5 -or $muggy -lt 3)) { $room }
         })
     $stale = @(foreach ($room in $Rooms) {
             if (& $toggle $Memory.air $room.serial ($null -ne $room.air -and $room.air -ge $Zone.air_limit) ($null -eq $room.air -or $room.air -lt $Zone.air_limit * 0.8)) { $room }
@@ -434,6 +501,12 @@ function Get-AmbZoneDecision {
     $hot = & $toggle $flags hot ($known -and $inside -ge $summer -and $outside -ge $inside + 1) (-not $known -or $inside -lt $summer - 1 -or $outside -lt $inside)
     $cooling = & $toggle $flags cooling ($Zone.cooling -and $known -and $inside -ge $summer + 1 -and $outside -le $inside - 2 -and $outside -ge 12) `
         (-not $Zone.cooling -or -not $known -or $inside -lt $summer -or $outside -gt $inside - 1 -or $outside -lt 10)
+    # The night before a hot day: start 2 °C earlier, unless the night air is clearly more humid than the rooms.
+    $gains = @($Memory.gain.Values | Where-Object { $null -ne $_ })
+    $drier = if ($gains.Count) { ($gains | Measure-Object -Average).Average } else { 0 }
+    $possible = $Zone.cooling -and $known -and $null -ne $Outlook
+    $precooling = & $toggle $flags precooling ($possible -and $Outlook.temperature -ge $summer + 2 -and $inside -ge $summer - 1 -and $outside -le $inside - 2 -and $outside -ge 12 -and $drier -ge -1) `
+        (-not $possible -or $Outlook.temperature -lt $summer + 1 -or $inside -lt $summer - 2 -or $outside -gt $inside - 1 -or $outside -lt 10 -or $drier -lt -2)
 
     # Warm air from outside only when a room really needs it, and then through the heat exchanger.
     if ($hot) {
@@ -445,17 +518,20 @@ function Get-AmbZoneDecision {
     # One way flow: which units blow out?
     $extract = $null
     $reason = ''
-    if (-not $humid.Count) { $Memory.humid_since = $null }
+    $dry = if ($humid.Count) { $humid } elseif ($stale.Count -or $cooling) { @() } else { $early }
+    $dry = @($dry)
+    $speed = if ($humid.Count) { 'boost' } else { 'wish' }
+    if (-not $dry.Count) { $Memory.humid_since = $null }
     elseif ($null -eq $Memory.humid_since) { $Memory.humid_since = $Now }
-    if ($humid.Count -and ($Now - $Memory.humid_since).TotalMinutes -ge 120) {
+    if ($dry.Count -and ($Now - $Memory.humid_since).TotalMinutes -ge 120) {
         # Something keeps the air humid. A pause also lets the sensors of the units see the other rooms again.
         $Memory.pause_until = $Now.AddMinutes(30)
         $Memory.humid_since = $null
     }
-    if ($humid.Count) {
-        if ($null -ne $Memory.pause_until -and $Now -lt $Memory.pause_until) { $Memory.humid_since = $null; return & $answer pendulum humidity_pause boost }
-        $reason = 'humidity'
-        if ($humid.Count -lt $Rooms.Count -or $Rooms.Count -eq 1) { $extract = @($humid | ForEach-Object { $_.serial }) }
+    if ($dry.Count) {
+        if ($null -ne $Memory.pause_until -and $Now -lt $Memory.pause_until) { $Memory.humid_since = $null; return & $answer pendulum humidity_pause $speed }
+        $reason = if ($humid.Count) { 'humidity' } else { 'predrying' }
+        if ($dry.Count -lt $Rooms.Count -or $Rooms.Count -eq 1) { $extract = @($dry | ForEach-Object { $_.serial }) }
         else {
             # All rooms are humid: the driest one takes in the air. It only changes with a clear difference.
             $driest = $Rooms | Sort-Object { $_.humidity } | Select-Object -First 1
@@ -467,9 +543,9 @@ function Get-AmbZoneDecision {
         }
     }
     elseif ($stale.Count) { return & $answer pendulum air_quality boost }
-    elseif ($cooling) {
+    elseif ($cooling -or $precooling) {
         # Cool air into the warmest rooms, without the heat exchanger.
-        $reason = 'cooling'
+        $reason = if ($cooling) { 'cooling' } else { 'precooling' }
         $order = @($Rooms | Sort-Object { if ($null -eq $_.temperature) { -99 } else { $_.temperature } } -Descending)
         $extract = @($order | Select-Object -Skip ([Math]::Ceiling($order.Count / 2)) | ForEach-Object { $_.serial })
         if ($null -ne $Memory.extract -and $Memory.extract.Count -eq $extract.Count) { $extract = $Memory.extract }
@@ -477,14 +553,14 @@ function Get-AmbZoneDecision {
     if ($null -ne $extract) {
         $extract = @($extract | Sort-Object)
         # A direction lasts at least 10 minutes, as long as one of the rooms it dries still needs it.
-        $needed = $null -ne $Memory.extract -and @($humid | Where-Object { $_.serial -in $Memory.extract }).Count
+        $needed = $null -ne $Memory.extract -and @($dry | Where-Object { $_.serial -in $Memory.extract }).Count
         if ($needed -and ($Now - $Memory.since).TotalMinutes -lt 10) { $extract = $Memory.extract }
         # Do not cool down a cold room with air that skips the heat exchanger.
         $coldest = $Rooms | Where-Object { $_.serial -notin $extract -and $null -ne $_.temperature } | ForEach-Object { $_.temperature } | Measure-Object -Minimum
         $limit = $Settings.min_temperature
-        if (& $toggle $flags cold ($coldest.Count -and $coldest.Minimum -lt $limit) (-not $coldest.Count -or $coldest.Minimum -ge $limit + 1)) { return & $answer pendulum cold boost }
+        if (& $toggle $flags cold ($coldest.Count -and $coldest.Minimum -lt $limit) (-not $coldest.Count -or $coldest.Minimum -ge $limit + 1)) { return & $answer pendulum cold $speed }
         if ($null -eq $Memory.extract -or ($Memory.extract -join ',') -ne ($extract -join ',')) { $Memory.since = $Now; $Memory.extract = $extract }
-        return @{ pattern = 'flow'; reason = $reason; extract = $extract; speed = $(if ($reason -eq 'humidity') { 'boost' } else { 'wish' }) }
+        return @{ pattern = 'flow'; reason = $reason; extract = $extract; speed = $speed }
     }
 
     if ($wet.Count) { return & $answer pendulum humid_outside low }
@@ -535,7 +611,12 @@ function Set-AmbStandalone {
     if (($now - $State.Started).TotalSeconds -lt $State.Config.setup_delay -or $now -lt $Device.SetupNext) { return }
     $Device.SetupNext = $now.AddMinutes(5)
     $house = Get-AmbHouseId $State
-    if (-not $house) { Write-AmbLog $State "$($Device.Name): cannot leave its native zone, the house number is not known yet (no broadcast received)" warning; return }
+    if (-not $house) {
+        # Nothing was sent, so the next broadcast may be used soon.
+        $Device.SetupNext = $now.AddSeconds(10)
+        if ($State.Warned.TryAdd("$($Device.Serial)/house", $true)) { Write-AmbLog $State "$($Device.Name): cannot leave its native zone, the house number is not known yet (no broadcast received)" warning }
+        return
+    }
     $number = Get-AmbUnitSetting $State $Device.Serial air_zone
     if ($number -eq '') {
         $used = @($State.Air.Keys) + @($State.Settings.Values | Where-Object { $_.ContainsKey('air_zone') -and $_.air_zone -ne '' } | ForEach-Object { [int]$_.air_zone })
@@ -590,6 +671,9 @@ function Update-AmbZone {
     $config = $State.ZoneConfig
     $settings = $config.settings
     $State.Outdoor = Get-AmbOutdoor $State
+    if (-not $State.Outlook -or [Math]::Abs(($Now - $State.Outlook.Time).TotalSeconds) -ge 30 -or $State.Outlook.Source -ne $State.Forecast) {
+        $State.Outlook = @{ Time = $Now; Source = $State.Forecast; Data = Get-AmbOutlook $State $Now }
+    }
     foreach ($zone in $config.zones) {
         if (-not $State.ZoneRun[$zone.id]) { $State.ZoneRun[$zone.id] = @{ Memory = @{}; Light = 'day'; LightNew = $null; LightSince = $Now; Quiet = $false; Present = $null; PresentSince = $Now; Reason = 'starting'; Extract = @(); Text = ''; Period = 'day'; Rooms = @(); Shown = '' } }
         $run = $State.ZoneRun[$zone.id]
@@ -607,7 +691,7 @@ function Update-AmbZone {
         elseif ($null -ne $present -and ($Now - $run.PresentSince).TotalMinutes -ge $delay) { $run.Quiet = $present }
         $run.Period = if ($run.Quiet) { 'quiet' } else { $run.Light }
         $run.Rooms = @(foreach ($unit in $zone.units) { Get-AmbRoom $State $unit })
-        $decision = Get-AmbZoneDecision -Zone $zone -Settings $settings -Rooms $run.Rooms -Memory $run.Memory -Now $Now
+        $decision = Get-AmbZoneDecision -Zone $zone -Settings $settings -Rooms $run.Rooms -Memory $run.Memory -Now $Now -Outlook $State.Outlook.Data
         if ($run.Reason -ne $decision.reason) {
             $out = @($decision.extract | ForEach-Object { Get-AmbUnitName $State $_ }) -join ', '
             Write-AmbLog $State "Zone $($zone.name): $($decision.reason)$(if ($out) { ", out: $out" })"
@@ -847,6 +931,11 @@ function Get-AmbZoneOverview {
         settings = $State.ZoneConfig.settings
         outdoor  = $State.Outdoor
         error    = $State.ValuesError
+        forecast = $(if ($State.Forecast) {
+                $next = if ($State.Outlook) { $State.Outlook.Data } else { $null }
+                @{ entity = $State.Forecast.Entity; error = $State.Forecast.Error; temperature = $(if ($next) { $next.temperature } else { $null })
+                    absolute = $(if ($next) { ($next.absolute | Measure-Object -Maximum).Maximum } else { $null }) }
+            } else { $null })
         lost     = [object[]]@(Get-AmbLostUnit $State | ForEach-Object {
                 @{ serial = $_.serial; name = [string](Get-AmbUnitName $State $_.serial); since = $_.since.ToString('o'); alive = $_.alive; tries = $_.entry.Tries
                     last = $(if ($_.entry.Last) { $_.entry.Last.ToString('o') } else { $null }); result = $_.entry.Result }

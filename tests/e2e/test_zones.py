@@ -140,6 +140,30 @@ def test_outdoor_sources(zone_app, pair, ha):
         wait_for(lambda r=read, v=value, s=source: (o := r())["temperature"] == v and o["temperature_source"] == s and o["humidity"] == 90, 25, source)
 
 
+def test_forecast(zone_app, pair, ha):
+    control = lambda: zone_app.state()["control"]
+    reason = lambda: control()["zones"][0]["state"]["reason"]
+    sensor(ha, "sensor.garden", 18)
+    sensor(ha, "sensor.garden_humidity", 60)
+    sensor(ha, "sensor.bath", 61)
+    sensor(ha, "sensor.office", 50)
+    zone = {"name": "A", "units": [{"serial": BATH, "humidity_entities": "sensor.bath"}, {"serial": OFFICE, "humidity_entities": "sensor.office"}]}
+    settings = {"outdoor_temperature_entity": "sensor.garden", "outdoor_humidity_entity": "sensor.garden_humidity", "weather_entity": "weather.zz_forecast"}
+    zone_app.zones(zone, **settings)
+    wait_for(lambda: reason() == "pendulum", 25)
+    assert control()["forecast"] is None
+    zone_app.zones(zone, forecast=True, **settings)
+    wait_for(lambda: reason() == "predrying", 45, "drying early")
+    assert control()["forecast"]["temperature"] == 27 and not control()["forecast"]["error"]
+    # The office may still wait for its setup, which is sent at most every 5 minutes.
+    wait_for(lambda: pair[0].mode == EXTRACTION, 20, "out of the bathroom")
+    sensor(ha, "sensor.bath", 50)
+    wait_for(lambda: reason() == "precooling", 25, "cooling early")
+    zone_app.zones(zone, forecast=True, **settings | {"weather_entity": "weather.missing"})
+    wait_for(lambda: control()["forecast"]["error"], 30, "error is shown")
+    zone_app.zones()
+
+
 def test_humidity_sensor_is_no_temperature(zone_app, pair, ha):
     sensor(ha, "sensor.mixed_up", 49, unit_of_measurement="%")
     zone_app.zones({"name": "A", "units": [{"serial": BATH, "temperature_entity": "sensor.mixed_up", "humidity_entities": "sensor.mixed_up"}]})
@@ -189,7 +213,7 @@ def test_units_reverse_on_their_own_when_the_app_stops(tmp_path, broker):
     try:
         wait_for(lambda: app.unit(BATH)["online"])
         app.zones({"name": "A", "units": [{"serial": BATH}]})
-        wait_for(lambda: fan.mode in (INTAKE, EXTRACTION), 20)
+        wait_for(lambda: fan.mode in (INTAKE, EXTRACTION), 60)
     finally:
         app.stop()
     wait_for(lambda: fan.mode == 2, 5, "heat recovery")

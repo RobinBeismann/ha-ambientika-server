@@ -127,6 +127,11 @@ class HomeAssistant:
             "api:\nconfig:\ninput_text:\n  kicked:\n"
             "script:\n  kick_unit:\n    sequence:\n      - action: input_text.set_value\n"
             "        target: {entity_id: input_text.kicked}\n        data: {value: '{{ mac }}'}\n"
+            # A weather service with an hourly forecast: dry now, hot and humid from the third hour on.
+            "template:\n  - weather:\n      - name: ZZ Forecast\n        condition_template: cloudy\n"
+            "        temperature_template: 18\n        humidity_template: 60\n        forecast_hourly_template: >-\n"
+            "          {% set ns = namespace(l=[]) %}{% for i in range(36) %}{% set ns.l = ns.l + [{'datetime': (now() + timedelta(hours=i)).isoformat(),"
+            " 'condition': 'cloudy', 'temperature': 18 if i < 3 else 27, 'humidity': 60 if i < 3 else 80}] %}{% endfor %}{{ ns.l }}\n"
             "onboarding:\nlogger:\n  default: warning\n"
         )
         self.log = path / "ha.log"
