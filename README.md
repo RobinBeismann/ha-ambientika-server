@@ -1,7 +1,6 @@
 # Ambientika Server for Home Assistant
 
 [![Tests](https://github.com/RobinBeismann/ha-ambientika-server/actions/workflows/tests.yml/badge.svg)](https://github.com/RobinBeismann/ha-ambientika-server/actions/workflows/tests.yml)
-[![Pode](https://github.com/RobinBeismann/ha-ambientika-server/actions/workflows/upstream-pode.yml/badge.svg)](https://github.com/RobinBeismann/ha-ambientika-server/actions/workflows/upstream-pode.yml)
 
 A local control server for **Südwind Ambientika Smart** ventilation units. It takes the place of the manufacturer's cloud: the units connect to this app instead of `app.ambientika.eu`, and Home Assistant gets all entities through MQTT discovery. The units need no internet.
 
@@ -50,11 +49,11 @@ Add the repository, install **Ambientika Server** and follow the [documentation]
 
 | Level | What | Run it locally |
 |---|---|---|
-| Unit | Protocol, MQTT, zone logic, commands, discovery, app files (Pester) | `pwsh tests/Invoke-UnitTests.ps1` |
+| Unit | Protocol, zone logic, commands, discovery, app files (pytest) | `pip install -r ambientika_server/requirements.txt -r tests/unit/requirements.txt && pytest tests/unit` |
 | End to end | Simulated units ↔ app ↔ Mosquitto ↔ real Home Assistant (pytest) | In a virtual environment with Python 3.14: `pip install -r tests/e2e/requirements.txt && pytest tests/e2e` |
 
-GitHub runs everything on every change, on `amd64` and on `aarch64`. Every six hours it also checks for a new `badgerati/pode:latest` image. If there is one, all tests run with it, and a failure opens an issue. The frames in `tests/fixtures` come from recordings that other projects have published.
+GitHub runs everything on every change, on `amd64` and on `aarch64`. It also runs everything once a week, with the newest Home Assistant and Python. Dependabot proposes updates of the packages, which are tested in the same way. The frames in `tests/fixtures` come from recordings that other projects have published.
 
 ## Thanks
 
-The server is built on [Pode](https://github.com/Badgerati/Pode). The protocol was documented by [sragas/ambientika-local-control](https://github.com/sragas/ambientika-local-control), [alexlenk/ambientika-local-control-ha-addon](https://github.com/alexlenk/ambientika-local-control-ha-addon) and [ambientika-eu/ambientika-local-app](https://github.com/ambientika-eu/ambientika-local-app). The entities follow [SoftwareSchmied/ha-ambientika-ventilation](https://github.com/SoftwareSchmied/ha-ambientika-ventilation).
+The server is written in Python with [aiohttp](https://github.com/aio-libs/aiohttp) and [aiomqtt](https://github.com/empicano/aiomqtt). Up to version 0.14 it was built on [Pode](https://github.com/Badgerati/Pode). The protocol was documented by [sragas/ambientika-local-control](https://github.com/sragas/ambientika-local-control), [alexlenk/ambientika-local-control-ha-addon](https://github.com/alexlenk/ambientika-local-control-ha-addon) and [ambientika-eu/ambientika-local-app](https://github.com/ambientika-eu/ambientika-local-app). The entities follow [SoftwareSchmied/ha-ambientika-ventilation](https://github.com/SoftwareSchmied/ha-ambientika-ventilation).

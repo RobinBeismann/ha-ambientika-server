@@ -19,7 +19,7 @@ import requests
 from fan_simulator import FanSimulator
 
 ROOT = Path(__file__).resolve().parents[2]
-APP_IMAGE = os.environ.get("APP_IMAGE")  # test the container image instead of a local pwsh
+APP_IMAGE = os.environ.get("APP_IMAGE")  # test the container image instead of the local files
 
 
 def free_port():
@@ -87,8 +87,8 @@ class App:
                 args += ["-e", f"{key}={value}"]
             args += ["--name", f"amb{self.web_port}", APP_IMAGE]
         else:
-            args = ["pwsh", "-NoProfile", "-File", str(ROOT / "ambientika_server/app/server.ps1")]
-        self.process = subprocess.Popen(args, env=os.environ | self.env, stdout=self.log.open("a"), stderr=subprocess.STDOUT, start_new_session=True)
+            args = [sys.executable, "-m", "ambientika"]
+        self.process = subprocess.Popen(args, env=os.environ | self.env, cwd=ROOT / "ambientika_server/app", stdout=self.log.open("a"), stderr=subprocess.STDOUT, start_new_session=True)
         wait_for(lambda: requests.get(f"{self.url}/health", timeout=2).status_code == 200, 90, f"app start, see {self.log}")
 
     def stop(self):

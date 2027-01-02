@@ -173,7 +173,7 @@ def test_humidity_sensor_is_no_temperature(zone_app, pair, ha):
 
 def test_missing_unit_is_thrown_out_of_the_wifi(zone_app, pair, ha):
     """A real script in a real Home Assistant gets the MAC of the unit; the template for UniFi is valid there."""
-    bath, office = pair
+    _, office = pair
     zone = {"name": "A", "units": [{"serial": BATH}, {"serial": OFFICE}]}
     kick = lambda: requests.post(f"{zone_app.url}/api/reconnect/{OFFICE}", json={}, timeout=30)
     zone_app.zones(zone, reconnect_action="auto")
