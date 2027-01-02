@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import random
 import shutil
@@ -12,6 +13,7 @@ import sys
 import time
 from pathlib import Path
 
+import aiohttp
 import pytest
 import requests
 from fan_simulator import FanSimulator
@@ -156,6 +158,18 @@ class HomeAssistant:
         answer = form_defaults(flow["data_schema"]) | {"broker": "127.0.0.1", "port": self.broker.port}
         result = requests.post(f"{flows}/{flow['flow_id']}", json=answer, headers=self.headers, timeout=60).json()
         assert result.get("type") == "create_entry", (flow, result)
+        # Otherwise Home Assistant drops its network settings after 5 minutes and restarts.
+        asyncio.run(self.command("http/config/promote"))
+
+    async def command(self, name):
+        async with aiohttp.ClientSession() as session, session.ws_connect(f"{self.url}/api/websocket") as ws:
+            await ws.receive_json(timeout=10)
+            await ws.send_json({"type": "auth", "access_token": self.headers["Authorization"].split()[1]})
+            await ws.receive_json(timeout=10)
+            await ws.send_json({"id": 1, "type": name})
+            answer = await ws.receive_json(timeout=10)
+            assert answer["success"], answer
+            return answer["result"]
 
     def stop(self):
         self.process.terminate()
